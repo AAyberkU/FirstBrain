@@ -340,8 +340,10 @@ test('8.3 short names give the same canonical path and transaction key (Windows)
   assert.equal(common.getPackagePathKey(shortVault), common.getPackagePathKey(vault));
   assert.equal(common.getPackagePathKey(`${shortVault}\\`), sha256Text(toLowerInvariant(vault)));
   assert.equal(common.getPackageTransactionPath(shortVault), common.getPackageTransactionPath(vault));
-  const longTail = 'x'.repeat(40);
-  assert.equal(common.testPackagePathInside(vault, path.join(shortVault, longTail)), true);
+  // The tail must make the whole path longer than its expanded existing prefix (see the quirk below),
+  // whatever the runner's temp path looks like (CI temp paths contain short names of their own).
+  const longTail = 'x'.repeat(Math.max(40, vault.length - shortVault.length + 10));
+  assert.equal(common.testPackagePathInside(vault, path.join(shortVault, longTail)), true, `inside check: vault=${vault} short=${shortVault} canonical=${common.getPackageCanonicalPath(path.join(shortVault, longTail))}`);
   assert.equal(common.testPackagePathInside(shortVault, path.join(vault, 'x')), true);
   // .NET 4.8 quirk (probed): when the expanded existing prefix is longer than the whole path, that
   // prefix keeps its last short component, exactly as Windows PowerShell 5.1 reports it.

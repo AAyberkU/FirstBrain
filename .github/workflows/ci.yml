@@ -16,7 +16,8 @@ jobs:
   test:
     name: Full gate (${{ matrix.os }}, Node.js ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows runners are the slowest (14-17 minutes for the full gate); the others finish well under 20.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 25 }}
     strategy:
       fail-fast: false
       matrix:

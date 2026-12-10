@@ -1,0 +1,11 @@
+{
+  "name": "trailing-newline",
+  "rows": [
+    {
+      "Check": "Lines",
+      "Status": "PASS",
+      "Detail": "ends with newline\n"
+    }
+  ],
+  "output": "\r\nCheck Status Detail            \r\n----- ------ ------            \r\nLines PASS   ends with newline \r\n                               \r\n\r\n\r\n"
+}

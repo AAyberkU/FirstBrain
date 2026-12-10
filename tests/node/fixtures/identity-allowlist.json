@@ -1,0 +1,284 @@
+{
+  "$comment": "Every line or file name of the shipped source tree (releases/ excluded) and of a freshly built release that matches `pattern` (the pre-1.0 identity) must be listed here with its exact line count. tests/node/identity-sweep.test.mjs fails on any other hit, a changed count, an entry that matches nothing, and any entry for documentation or other prose. Categories: compatibility (code and machine-readable contracts that read, accept, refuse, or move the pre-1.0 identity), migration-edge (the files of the one 0.4.2 -> 1.0.0 edge; its MIGRATION.md may hold legacy identifiers only in code spans or code blocks), frozen (the two byte-frozen data-step specs), test (tests and fixtures). Kilo harness names (.kilo/, kilo.json, KILO_PURE, brain-* commands) do not match the pattern.",
+  "pattern": "kilo[- _]?brain|KILO_BRAIN|beyin",
+  "entries": [
+    {
+      "path": "data-steps/2026-10-25-knowledge-duplicate-sections/step.json",
+      "lines": 1,
+      "category": "frozen",
+      "reason": "Frozen data-step spec that still carries the legacy package id; installed overlay ledgers record its SHA-256, so its bytes never change."
+    },
+    {
+      "path": "data-steps/2026-10-25-recent-sessions/step.json",
+      "lines": 1,
+      "category": "frozen",
+      "reason": "Frozen data-step spec that still carries the legacy package id; installed overlay ledgers record its SHA-256, so its bytes never change."
+    },
+    {
+      "path": "data-steps/2026-12-10-firstbrain-identity/step.json",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Identity data-step spec: its description names the legacy marker family the step moves; a spec is never edited once applied because ledgers record its SHA-256."
+    },
+    {
+      "path": "data-steps/data-step.schema.json",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Contract literal: the package enum value that only the two frozen steps may carry (descriptions stay neutral)."
+    },
+    {
+      "path": "migrations/0.4.2-to-1.0.0/MIGRATION.md",
+      "lines": 37,
+      "category": "migration-edge",
+      "reason": "Specification of the 0.4.2 -> 1.0.0 edge: legacy identifiers appear only as literals inside code spans or code blocks, which the sweep checks."
+    },
+    {
+      "path": "migrations/0.4.2-to-1.0.0/migration.json",
+      "lines": 13,
+      "category": "migration-edge",
+      "reason": "The 0.4.2 -> 1.0.0 edge spec: its identity block, the removed legacy plugin paths, and gate, preservation, and rollback texts that name the legacy identifiers exactly."
+    },
+    {
+      "path": "migrations/migration.schema.json",
+      "lines": 2,
+      "category": "compatibility",
+      "reason": "Contract literals of the identity block: the only accepted predecessor package id and legacy marker file name (descriptions stay neutral)."
+    },
+    {
+      "path": "release/payload/.brain/runtime/automation.mjs",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Runtime comment naming the legacy version-marker file that the runtime never reads."
+    },
+    {
+      "path": "release/payload/.brain/runtime/claude/adapter.mjs",
+      "lines": 3,
+      "category": "compatibility",
+      "reason": "Claude Code adapter: the deprecated legacy internal-call variable it still honors in 1.x and the stale pre-1.0 adapter health id it tolerates."
+    },
+    {
+      "path": "release/payload/.brain/runtime/doctor/brain-common.mjs",
+      "lines": 3,
+      "category": "compatibility",
+      "reason": "Doctor and checkpoint helpers that read the legacy workspace markers, self-heal them, and count legacy marker lines."
+    },
+    {
+      "path": "release/payload/.brain/runtime/doctor/brain-doctor-core.mjs",
+      "lines": 6,
+      "category": "compatibility",
+      "reason": "Doctor: the legacy version-marker name it reports and the rows that report remaining legacy marker lines and ledger identity."
+    },
+    {
+      "path": "release/payload/.brain/runtime/git-checkpoint.mjs",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Checkpoint comment: a workspace block with legacy markers is rewritten in the current family (self-heal)."
+    },
+    {
+      "path": "release/payload/.brain/runtime/lib/identity.mjs",
+      "lines": 7,
+      "category": "compatibility",
+      "reason": "The single runtime module that owns both marker families: the legacy prefix, display name, and seeded comment it reads and renames."
+    },
+    {
+      "path": "scripts/lib/identity-markers-step.mjs",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Renderer of the identity data step; its header names the legacy family token it moves to firstbrain."
+    },
+    {
+      "path": "scripts/lib/package-common.mjs",
+      "lines": 15,
+      "category": "compatibility",
+      "reason": "Legacy identity constants (package id, display name, version marker, workspace markers, external state folder, refused root overrides) and the code that reads or refuses them."
+    },
+    {
+      "path": "scripts/lib/package-fast.mjs",
+      "lines": 24,
+      "category": "compatibility",
+      "reason": "Data-step engine: legacy continuity markers, the frozen legacy step identity, the legacy owner-beacon prefix, and the identity-markers operation that recognizes and rewrites the legacy family."
+    },
+    {
+      "path": "scripts/lib/package-update.mjs",
+      "lines": 11,
+      "category": "compatibility",
+      "reason": "Full updater: the identity block of the 0.4.2 edge, both summary-marker families of predecessor daily files, and the legacy-marker check of Verify."
+    },
+    {
+      "path": "scripts/local-update.mjs",
+      "lines": 1,
+      "category": "compatibility",
+      "reason": "Fast route comment naming the pre-1.0 external state folder that Plan and Apply only read to refuse unfinished work."
+    },
+    {
+      "path": "scripts/update.mjs",
+      "lines": 3,
+      "category": "compatibility",
+      "reason": "Updater entry point: its header documents the 0.4.2 identity move, and Plan prints the legacy package id and the 10-byte legacy token the identity step changes."
+    },
+    {
+      "path": "src/firstbrain.mjs",
+      "lines": 5,
+      "category": "compatibility",
+      "reason": "Kilo plugin: recognizes child-session titles, the internal marker, and command bodies that pre-1.0 releases created, so an upgraded vault still handles them."
+    },
+    {
+      "path": "tests/fixtures/claude/mock-claude.mjs",
+      "lines": 1,
+      "category": "test",
+      "reason": "Claude Code CLI double: records the legacy internal-call variable so the adapter tests can assert it is honored."
+    },
+    {
+      "path": "tests/fixtures/targets/legacy-marker/.beyin-version",
+      "lines": 0,
+      "category": "test",
+      "reason": "Fixture: a lone legacy version-marker file, which the installer must refuse and point at the updater.",
+      "pathName": true
+    },
+    {
+      "path": "tests/node/brain-doctor.test.mjs",
+      "lines": 14,
+      "category": "test",
+      "reason": "Doctor tests: legacy marker lines, ledger identity, and version markers are reported as warnings or failures."
+    },
+    {
+      "path": "tests/node/build-release.test.mjs",
+      "lines": 4,
+      "category": "test",
+      "reason": "Build tests: the built release ships no legacy file name or text, and the edge removes the legacy plugin paths."
+    },
+    {
+      "path": "tests/node/claude-adapter.test.mjs",
+      "lines": 5,
+      "category": "test",
+      "reason": "Adapter tests: the legacy internal-call variable, legacy health ids, and legacy-family entries keep working."
+    },
+    {
+      "path": "tests/node/helpers/archived-install.mjs",
+      "lines": 8,
+      "category": "test",
+      "reason": "Helper that replays an archived pre-1.0 release exactly as its installer left a vault (legacy package id, marker, and installer identity)."
+    },
+    {
+      "path": "tests/node/helpers/fast-fixture.mjs",
+      "lines": 5,
+      "category": "test",
+      "reason": "Helper that replays an archived pre-1.0 release for the Fast route tests (legacy package id and marker)."
+    },
+    {
+      "path": "tests/node/helpers/updater-fixture.mjs",
+      "lines": 10,
+      "category": "test",
+      "reason": "Helper for the 0.4.2 predecessor: legacy-family daily markers, ledger identity, overlay ledgers, and the legacy plugin paths."
+    },
+    {
+      "path": "tests/node/helpers/vault-fixture.mjs",
+      "lines": 1,
+      "category": "test",
+      "reason": "Helper environment list: clears the legacy-prefixed variables so a stale shell cannot leak into a test."
+    },
+    {
+      "path": "tests/node/identity-markers-step.test.mjs",
+      "lines": 37,
+      "category": "test",
+      "reason": "Identity data-step tests: every legacy marker kind, refusal, inverse rename, and idempotence."
+    },
+    {
+      "path": "tests/node/identity-runtime.test.mjs",
+      "lines": 20,
+      "category": "test",
+      "reason": "Runtime identity tests: readers accept the legacy family, writers emit only firstbrain, and guards reject both."
+    },
+    {
+      "path": "tests/node/identity-sweep.test.mjs",
+      "lines": 1,
+      "category": "test",
+      "reason": "This sweep: its pattern and the frozen-step and prose rules name the legacy identity."
+    },
+    {
+      "path": "tests/node/installer.test.mjs",
+      "lines": 6,
+      "category": "test",
+      "reason": "Installer tests: a vault with the legacy version marker is refused with the updater hint."
+    },
+    {
+      "path": "tests/node/json-validation.test.mjs",
+      "lines": 6,
+      "category": "test",
+      "reason": "JSON contract tests: the identity block of the 0.4.2 edge and the legacy package id of the frozen steps."
+    },
+    {
+      "path": "tests/node/local-update.test.mjs",
+      "lines": 6,
+      "category": "test",
+      "reason": "Fast route tests: an archived 0.4.2 vault is refused and legacy-family markers are moved by the identity step."
+    },
+    {
+      "path": "tests/node/package-common.test.mjs",
+      "lines": 10,
+      "category": "test",
+      "reason": "Package library tests: legacy root overrides are refused and the legacy constants keep their values."
+    },
+    {
+      "path": "tests/node/package-fast.test.mjs",
+      "lines": 4,
+      "category": "test",
+      "reason": "Engine tests: legacy continuity markers and legacy-package overlay ledgers are read."
+    },
+    {
+      "path": "tests/node/plugin.test.mjs",
+      "lines": 5,
+      "category": "test",
+      "reason": "Kilo plugin tests: child sessions and command output of pre-1.0 releases are still recognized."
+    },
+    {
+      "path": "tests/node/run-all.test.mjs",
+      "lines": 8,
+      "category": "test",
+      "reason": "Runner tests: legacy-prefixed variables are cleared and legacy root overrides refused."
+    },
+    {
+      "path": "tests/node/updater-recovery.test.mjs",
+      "lines": 1,
+      "category": "test",
+      "reason": "Owner tests: a beacon created under the legacy name is still recognized."
+    },
+    {
+      "path": "tests/node/updater-synthetic.test.mjs",
+      "lines": 3,
+      "category": "test",
+      "reason": "Generic edge tests: an identity block or a legacy predecessor (package id, marker) is refused on a same-identity edge."
+    },
+    {
+      "path": "tests/node/upgrade-firstbrain.test.mjs",
+      "lines": 43,
+      "category": "test",
+      "reason": "Live-shaped 0.4.2 -> 1.0.0 upgrade tests: legacy-family memory, markers, and identifiers before the upgrade."
+    },
+    {
+      "path": "tests/node/upgrade-legacy-faults.test.mjs",
+      "lines": 1,
+      "category": "test",
+      "reason": "Fault loops of the 0.4.2 -> 1.0.0 upgrade: the legacy version-marker file name."
+    },
+    {
+      "path": "tests/node/upgrade-legacy.test.mjs",
+      "lines": 22,
+      "category": "test",
+      "reason": "Tests of the 0.4.2 -> 1.0.0 upgrade: legacy markers, ledger identity, package id, and marker file before and after."
+    },
+    {
+      "path": "tests/run-all.mjs",
+      "lines": 5,
+      "category": "compatibility",
+      "reason": "Test runner: clears every inherited legacy-prefixed environment variable and refuses a legacy root override."
+    },
+    {
+      "path": "release/payload/.kilo/plugin/firstbrain.mjs",
+      "lines": 5,
+      "category": "compatibility",
+      "reason": "The built copy of src/firstbrain.mjs in the reserved plugin slot (same legacy recognition as its source).",
+      "releaseOnly": true
+    }
+  ]
+}

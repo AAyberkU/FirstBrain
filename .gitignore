@@ -1,0 +1,44 @@
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Dependencies and generated output
+node_modules/
+coverage/
+dist/
+*.log
+*.tmp
+*.bak
+*.orig
+
+# Kilo harness machine-local project state
+.kilo/node_modules/
+.kilo/package.json
+.kilo/package-lock.json
+.kilo/pnpm-lock.yaml
+.kilo/bun.lock
+.kilo/yarn.lock
+.kilo/agent-manager.json
+.kilo/worktrees/
+
+# Agent session state of this checkout (anchored: release/payload/.claude/ is package content)
+/.claude/
+
+# The maintainer's private development notes for agents (never published)
+/CLAUDE.local.md
+
+# Archived release builds kept only on the maintainer's disk (the legacy upgrade tests use them when
+# present and skip otherwise)
+/releases/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

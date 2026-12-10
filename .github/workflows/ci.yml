@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Full gate (${{ matrix.os }}, Node.js ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 20 covers the supported minimum line (engines >=20.11); 22, 24, and 26 are the later lines.
+        node: ['20', '22', '24', '26']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Configure a Git identity for test fixtures
+        run: |
+          git config --global user.name "FirstBrain CI"
+          git config --global user.email "ci@firstbrain.invalid"
+          git config --global init.defaultBranch main
+
+      # The runner spreads the installer, updater, and lifecycle groups over every logical processor
+      # itself, so the workflow runs one gate per job. The generic updater tests build their
+      # predecessor and a synthetic next release from this checkout, so they all run here; only the
+      # legacy upgrade tests need archived releases, which the public repository does not contain, so
+      # they skip and the summary prints one note. The pass record and the log stay outside the
+      # checkout, so the source tree the gate hashes cannot change while it runs.
+      - name: Run the full test gate
+        run: |
+          export FIRSTBRAIN_TEST_PASS_ROOT="$RUNNER_TEMP/firstbrain-test-passes"
+          node tests/run-all.mjs --gate full 2>&1 | tee "$RUNNER_TEMP/test-output.log"
+
+      - name: Upload the test log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-log-${{ matrix.os }}-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/test-output.log
+          if-no-files-found: ignore
+          retention-days: 14

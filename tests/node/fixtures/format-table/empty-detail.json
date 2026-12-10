@@ -1,0 +1,16 @@
+{
+  "name": "empty-detail",
+  "rows": [
+    {
+      "Check": "Alpha",
+      "Status": "PASS",
+      "Detail": ""
+    },
+    {
+      "Check": "Beta",
+      "Status": "WARN",
+      "Detail": "x"
+    }
+  ],
+  "output": "\r\nCheck Status Detail\r\n----- ------ ------\r\nAlpha PASS         \r\nBeta  WARN   x     \r\n\r\n\r\n"
+}

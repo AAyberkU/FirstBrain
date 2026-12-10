@@ -1,0 +1,11 @@
+{
+  "name": "tab",
+  "rows": [
+    {
+      "Check": "Tab",
+      "Status": "PASS",
+      "Detail": "a\tb"
+    }
+  ],
+  "output": "\r\nCheck Status Detail\r\n----- ------ ------\r\nTab   PASS   a\tb   \r\n\r\n\r\n"
+}

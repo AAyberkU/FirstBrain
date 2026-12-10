@@ -1,0 +1,74 @@
+{
+  "$schema": "./runtime/schemas/config.schema.json",
+  "schemaVersion": 1,
+  "brainVersion": "1.0.0",
+  "scope": {
+    "work": true,
+    "personal": true
+  },
+  "models": {
+    "summary": "openai/gpt-6-luna",
+    "compile": "openai/gpt-6-sol",
+    "useExistingKiloAuthentication": true,
+    "separateApiKeyAllowed": false
+  },
+  "harnesses": {
+    "kilo": {
+      "enabled": false
+    },
+    "claudeCode": {
+      "enabled": true,
+      "summaryModel": "sonnet",
+      "compileModel": "opus",
+      "useExistingClaudeAuthentication": true,
+      "summaryMinCharacters": 6000
+    }
+  },
+  "automation": {
+    "enabled": true,
+    "persistOnSessionBoundary": true,
+    "compileValidatedMemory": true,
+    "compileLocalHour": 18,
+    "maxChunksPerIdle": 8,
+    "compileRetryMaxAttempts": 3,
+    "compileRetryBackoffMinutes": 5
+  },
+  "memory": {
+    "candidateQueue": false,
+    "persistValidatedSummaries": true,
+    "persistCompiledKnowledge": true,
+    "rawTranscripts": false,
+    "deduplication": "stable-source-id-or-content-digest"
+  },
+  "git": {
+    "localOnly": true,
+    "allowRemote": false,
+    "baselineCommitOnInstall": true,
+    "manualCommitsRequireExplicitRequest": true,
+    "automaticCheckpoint": true,
+    "maxAutomaticCheckpointsPerLocalDay": 1
+  },
+  "cloudSync": {
+    "enabled": false
+  },
+  "mem0": {
+    "enabled": false
+  },
+  "persona": {
+    "enabled": false
+  },
+  "paths": {
+    "inbox": "inbox",
+    "projects": "projects",
+    "areas": "areas",
+    "resources": "resources",
+    "people": "people",
+    "goals": "goals",
+    "decisions": "decisions",
+    "journal": "journal",
+    "knowledge": "knowledge",
+    "archive": "archive",
+    "memory": "memory",
+    "templates": "templates"
+  }
+}

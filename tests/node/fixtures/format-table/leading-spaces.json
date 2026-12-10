@@ -1,0 +1,11 @@
+{
+  "name": "leading-spaces",
+  "rows": [
+    {
+      "Check": "Spaces",
+      "Status": "PASS",
+      "Detail": "   leading spaces"
+    }
+  ],
+  "output": "\r\nCheck  Status Detail           \r\n-----  ------ ------           \r\nSpaces PASS      leading spaces\r\n\r\n\r\n"
+}

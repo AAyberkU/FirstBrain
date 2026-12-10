@@ -1,0 +1,11 @@
+{
+  "name": "short",
+  "rows": [
+    {
+      "Check": "A",
+      "Status": "PASS",
+      "Detail": "short"
+    }
+  ],
+  "output": "\r\nCheck Status Detail\r\n----- ------ ------\r\nA     PASS   short \r\n\r\n\r\n"
+}

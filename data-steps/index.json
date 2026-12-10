@@ -1,0 +1,6 @@
+{
+  "$schema": "./data-step-index.schema.json",
+  "schemaVersion": 1,
+  "package": "firstbrain",
+  "steps": ["2026-10-25-recent-sessions", "2026-10-25-knowledge-duplicate-sections", "2026-12-10-firstbrain-identity"]
+}

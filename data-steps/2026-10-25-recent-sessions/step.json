@@ -1,0 +1,11 @@
+{
+  "$schema": "../data-step.schema.json",
+  "schemaVersion": 1,
+  "package": "kilo-brain",
+  "id": "2026-10-25-recent-sessions",
+  "description": "Creates memory/recent-sessions.md from the existing validated daily summaries and deletes the retired memory/last-session.md while it still carries the generated-continuity block; the runtime now writes recent sessions instead of the latest-session boundary.",
+  "writes": ["memory/recent-sessions.md", "memory/last-session.md"],
+  "operations": [
+    { "op": "memory-recent-sessions" }
+  ]
+}

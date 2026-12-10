@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FirstBrain configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "brainVersion", "scope", "models", "harnesses", "automation", "memory", "git", "cloudSync", "mem0", "persona", "paths"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "brainVersion": { "const": "1.0.0" },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["work", "personal"],
+      "properties": { "work": { "const": true }, "personal": { "const": true } }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "compile", "useExistingKiloAuthentication", "separateApiKeyAllowed"],
+      "properties": {
+        "summary": { "type": "string", "pattern": "^[A-Za-z0-9._~-]+/[^\\s]+$" },
+        "compile": { "type": "string", "pattern": "^[A-Za-z0-9._~-]+/[^\\s]+$" },
+        "useExistingKiloAuthentication": { "const": true },
+        "separateApiKeyAllowed": { "const": false }
+      }
+    },
+    "harnesses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kilo", "claudeCode"],
+      "properties": {
+        "kilo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "claudeCode": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "summaryModel", "compileModel", "useExistingClaudeAuthentication", "summaryMinCharacters"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "summaryModel": { "type": "string", "pattern": "^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\\[1m\\])?$" },
+            "compileModel": { "type": "string", "pattern": "^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\\[1m\\])?$" },
+            "useExistingClaudeAuthentication": { "const": true },
+            "summaryMinCharacters": { "type": "integer", "minimum": 0, "maximum": 24000 }
+          }
+        }
+      },
+      "anyOf": [
+        { "properties": { "kilo": { "properties": { "enabled": { "const": true } } } } },
+        { "properties": { "claudeCode": { "properties": { "enabled": { "const": true } } } } }
+      ]
+    },
+    "automation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "persistOnSessionBoundary", "compileValidatedMemory", "compileLocalHour", "maxChunksPerIdle", "compileRetryMaxAttempts", "compileRetryBackoffMinutes"],
+      "properties": {
+        "enabled": { "const": true },
+        "persistOnSessionBoundary": { "const": true },
+        "compileValidatedMemory": { "const": true },
+        "compileLocalHour": { "type": "integer", "minimum": 0, "maximum": 23 },
+        "maxChunksPerIdle": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "compileRetryMaxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "compileRetryBackoffMinutes": { "type": "integer", "minimum": 1, "maximum": 1440 }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidateQueue", "persistValidatedSummaries", "persistCompiledKnowledge", "rawTranscripts", "deduplication"],
+      "properties": {
+        "candidateQueue": { "const": false },
+        "persistValidatedSummaries": { "const": true },
+        "persistCompiledKnowledge": { "const": true },
+        "rawTranscripts": { "const": false },
+        "deduplication": { "const": "stable-source-id-or-content-digest" }
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["localOnly", "allowRemote", "baselineCommitOnInstall", "manualCommitsRequireExplicitRequest", "automaticCheckpoint", "maxAutomaticCheckpointsPerLocalDay"],
+      "properties": {
+        "localOnly": { "const": true },
+        "allowRemote": { "const": false },
+        "baselineCommitOnInstall": { "const": true },
+        "manualCommitsRequireExplicitRequest": { "const": true },
+        "automaticCheckpoint": { "const": true },
+        "maxAutomaticCheckpointsPerLocalDay": { "const": 1 },
+        "backup": {
+          "description": "Optional private backup remote. Absent or disabled: the Brain root has no remote. Enabled: the only allowed remote is `remote` with exactly `url` (added by the checkpoint when missing), and every checkpoint pushes the current branch to it (never forced) when pushAfterCheckpoint is true.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "remote", "url", "pushAfterCheckpoint"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "remote": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "url": { "type": "string", "maxLength": 2048 },
+            "pushAfterCheckpoint": { "type": "boolean" }
+          },
+          "if": { "properties": { "enabled": { "const": true } } },
+          "then": { "properties": { "url": { "minLength": 1 } } }
+        }
+      }
+    },
+    "cloudSync": { "type": "object", "additionalProperties": false, "required": ["enabled"], "properties": { "enabled": { "const": false } } },
+    "mem0": { "type": "object", "additionalProperties": false, "required": ["enabled"], "properties": { "enabled": { "const": false } } },
+    "persona": { "type": "object", "additionalProperties": false, "required": ["enabled"], "properties": { "enabled": { "const": false } } },
+    "language": {
+      "description": "Optional reply language of the main agent: a language name such as English or Turkish. Absent means English.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^\\p{L}[\\p{L}\\p{M} '()-]{0,63}$"
+    },
+    "secrets": {
+      "description": "Optional. block (default when absent) rejects credential material in persisted text; vault keeps credentials in secrets/ and redacts them from generated memory.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": { "mode": { "enum": ["block", "vault"] } }
+    },
+    "paths": {
+      "type": "object",
+      "required": ["inbox", "projects", "areas", "resources", "people", "goals", "decisions", "journal", "knowledge", "archive", "memory", "templates"],
+      "additionalProperties": false,
+      "properties": {
+        "inbox": { "const": "inbox" },
+        "projects": { "const": "projects" },
+        "areas": { "const": "areas" },
+        "resources": { "const": "resources" },
+        "people": { "const": "people" },
+        "goals": { "const": "goals" },
+        "decisions": { "const": "decisions" },
+        "journal": { "const": "journal" },
+        "knowledge": { "const": "knowledge" },
+        "archive": { "const": "archive" },
+        "memory": { "const": "memory" },
+        "templates": { "const": "templates" }
+      }
+    }
+  }
+}

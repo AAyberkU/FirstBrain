@@ -1,0 +1,292 @@
+# Configuration
+
+The installed brain configuration is `.brain/config.json`. Managed Kilo project policy is
+`.kilo/kilo.json`, which fixes `share` to `"disabled"`, `snapshot` to `false`, `lsp` to `true`, and
+`permission.lsp` to `"allow"`. Managed Claude Code project policy is `.claude/settings.json`, which
+sets `autoMemoryEnabled` to `false` and registers the `SessionStart`, `Stop`, `PreCompact`, and
+`SessionEnd` hooks. None of these files contains credentials. Machine-local `CLAUDE.local.md` and
+`.claude/settings.local.json` are user-owned and ignored by the payload `.gitignore`.
+
+## Models
+
+```json
+{
+  "models": {
+    "summary": "openai/gpt-6-luna",
+    "compile": "openai/gpt-6-sol"
+  }
+}
+```
+
+These are installation defaults for the Kilo harness; Claude Code models are configured under
+`harnesses.claudeCode`. Identifiers have `provider/model` form and use the user's existing
+Kilo provider authentication. Installer Verify and doctor query each configured provider's catalog
+and require the exact configured full references without invoking a model or printing credentials.
+Changing a model does not authorize the runtime or plugin to request or store a separate API key.
+
+## Harnesses
+
+```json
+{
+  "harnesses": {
+    "kilo": {
+      "enabled": false
+    },
+    "claudeCode": {
+      "enabled": true,
+      "summaryModel": "sonnet",
+      "compileModel": "opus",
+      "useExistingClaudeAuthentication": true,
+      "summaryMinCharacters": 6000
+    }
+  }
+}
+```
+
+The required `harnesses` block follows `models` and is closed: it contains exactly `kilo` and
+`claudeCode`, each with exactly the properties below. Runtime startup, the installer and updater, and
+doctor validate it. These values are the release payload defaults: Claude Code enabled, the
+experimental Kilo adapter disabled, summary model `sonnet`, compile model `opus`, and a
+6,000-character threshold. A fresh installation writes the two `enabled` flags from
+`install.mjs --harness claude|kilo|both` (default `claude`): `claude` writes `kilo.enabled: false` and
+`claudeCode.enabled: true` (the payload values), `kilo` writes `true` and `false`, and `both` writes
+`true` and `true`; no other byte of the payload configuration changes apart from the `language` line
+below. The 0.4.2-to-1.0.0 upgrade keeps the vault's existing flags (0.4.x installed both enabled).
+
+- `kilo.enabled` (boolean) turns the Kilo harness on or off. When `false`, the Kilo plugin writes
+  health status `disabled` and does nothing, and doctor skips the Kilo checks.
+- `claudeCode.enabled` (boolean) turns the Claude Code harness on or off. When `false`, the adapter
+  records health status `disabled`, starts no worker, and injects no continuity; `verify` prints
+  `CLAUDE ADAPTER: DISABLED`, and `/brain-compile` reports a `harness-disabled` no-op.
+- `claudeCode.summaryModel` and `claudeCode.compileModel` are Claude Code model selectors passed to
+  `claude --model`: one of the aliases `opus`, `sonnet`, `haiku`, or `fable`, or a `claude-` model ID
+  (lowercase letters, digits, and hyphens), each optionally followed by `[1m]`. Summary calls run with
+  effort `medium` and compile calls with effort `high`.
+- `claudeCode.useExistingClaudeAuthentication` must be `true`. Model calls reuse the existing Claude
+  Code login; no API key is requested or stored, and the value cannot enable one.
+- `claudeCode.summaryMinCharacters` is an integer from `0` through `24000`. A `Stop` hook summarizes
+  only when at least this many new eligible characters exist after the session cursor. `PreCompact`,
+  `SessionEnd`, and earlier-session catch-up ignore the threshold. `0` summarizes after every response.
+
+At least one harness must be enabled; a configuration with both disabled is rejected. Disabling a
+harness changes only that harness's behavior: the Markdown data, ledgers, cursors, compile state, and
+the once-per-local-day automatic checkpoint gate stay shared, so re-enabling it later needs no
+migration. `.brain/config.json` is not a hash-verified managed file, so editing these values is
+supported. `models.summary` and `models.compile` remain the Kilo model references and are validated
+against the Kilo catalog only while Kilo is enabled.
+
+## Reply language
+
+```json
+{
+  "language": "Turkish"
+}
+```
+
+The optional top-level `language` key names the language in which the main agent replies to the
+user, as a language name such as `"English"` or `"Turkish"`: letters, combining marks, spaces,
+apostrophes, hyphens, and parentheses, starting with a letter, ending with a letter, mark, or closing
+parenthesis, without repeated spaces, at most 64 characters. An absent key means English. A fresh
+installation always writes the key: Apply inserts one line, `"language": "<name>",`, directly after
+the `brainVersion` line with the same indentation and line ending, where `<name>` is the
+`--language <name>` value of Plan and Apply, or `English` when the option is omitted. The
+0.4.2-to-1.0.0 upgrade adds `"language": "Turkish"` when the key is absent. The Claude Code
+`SessionStart` context and the Kilo plugin's injected context state it in the same single line,
+`Reply language: <name>. The main agent replies to the user in <name> unless the user asks for another
+language.`, and the managed `AGENTS.md` tells the main agent to follow it unless the user asks
+otherwise. Subagent prompts and
+results stay in English unless translation would change meaning. Runtime startup, the installer and
+updater, and doctor validate the key; it is user-configurable, so edit it by hand to change the
+language (a new session picks it up).
+
+## Scope and persistence
+
+`scope.work` and `scope.personal` are both true. `memory.candidateQueue` and
+`memory.rawTranscripts` must remain false. `memory.persistValidatedSummaries` and
+`memory.persistCompiledKnowledge` must remain true for the accepted direct-persistence design.
+
+## Secrets
+
+The optional top-level `secrets` object accepts exactly `{ "mode": "block" }` or
+`{ "mode": "vault" }`; any other shape fails the accepted contract. An absent block means `block`,
+the package default (the payload configuration omits the block, so existing configurations stay
+valid and Fast never needs to change them).
+
+- `block`: credential material (private keys, `sk-`, `github_pat_`, AWS access key IDs, bearer
+  tokens, JWTs, and `password=`-style values) is rejected in every persisted text, so a summary that
+  contains one is discarded.
+- `vault`: the user keeps credentials in `secrets/<service>.md` (frontmatter `sensitivity: secret`
+  and `tags: [secret]`), committed by requested checkpoints like any other user-owned file. Generated
+  memory never carries the raw value: summaries, thread texts, compiled articles, and generated person
+  blocks are redacted deterministically to `[secret → secrets/]` (a `key = value` match keeps its key
+  name) before validation, so the session is kept instead of discarded. Credential patterns no longer
+  block persistence, automatic checkpoints, or Doctor's staged-candidate check; the hidden-reasoning,
+  transcript, raw-message, and binary checks are unchanged. Doctor still checks generated memory, so
+  credential material there is reported as a redaction leak.
+
+Switch modes by editing `.brain/config.json` by hand; no data step is needed.
+
+## Automation
+
+`automation.enabled` enables summary and compilation orchestration for every enabled harness. The
+shared automation module (`.brain/runtime/automation.mjs`) and the runtime core are harness-neutral
+and perform validation, locking, deduplication, atomic persistence, and checkpoint enforcement after
+an adapter (the Kilo plugin or the Claude Code adapter) supplies normalized messages and model output.
+The automation, memory, and Git settings below apply identically to both harnesses.
+
+`automation.compileLocalHour` is an integer from `0` through `23`. Automatic finalization may run
+only at or after that local hour and at most once successfully per local date. It compiles pending
+validated daily entries before requesting the automatic checkpoint, so earlier summary persistence
+does not consume the slot. Explicit `/brain-compile` bypasses hour and automatic-date gates but does
+not checkpoint and remains a no-op when no exact event/digest pair is pending. Failed compile attempts
+use `compileRetryBackoffMinutes` and `compileRetryMaxAttempts`; a started or failed attempt does not
+count as success and advances no ledger entry.
+
+`compileBatchCharacters` is an internal 96,000-character pending-batch cap rather than a historical
+context window. The chronological prefix contains only complete entries; overflow remains pending.
+One batch may return up to 16 operations (`compileOperations`). A forced `/brain-compile` runs one
+batch; the automatic daily run drains up to `compileBatchesPerRun` (two) consecutive batches before
+its single checkpoint. When a later batch fails, the earlier persisted batches are still
+checkpointed and the failed batch retries on a later run.
+`compileSummaryCharacters` is the separate 48,000-character per-entry limit: the plugin and
+persistence core reject any single complete serialized entry above it before advancing its cursor,
+preventing a valid persisted entry from starving the queue.
+Full compiled concept content remains bounded separately, while every valid automation-owned concept
+appears in the compact catalog. One allowlisted context request may cause one final second model call.
+The compact catalog is sized against a 1,000,000-token compile model window (Claude Opus and GPT-6 Sol
+both accept it) at a conservative 1.8 characters per token: `compileCatalogWarnCharacters`
+(900,000, 50%) adds a session-context and Doctor warning, and `compileCatalogCharacters` (1,350,000,
+75%) leaves the least relevant concepts out of the catalog instead of stopping compilation. Daily
+summaries that have waited uncompiled for more than 48 hours (counted from both the last successful
+compile and the start of their day) are reported at session start and by Doctor's `Compile freshness`
+check.
+
+`automation.maxChunksPerIdle` bounds one summary job: a queued Kilo idle job or a Claude Code worker
+run. The cursor stores a message digest and character offset, drains 24,000-character chunks without
+skipping oversized text, and reports `PENDING_CHUNKS` when another idle event (or Claude Code hook) is
+needed. All outputs from that job validate before a single batch transaction advances the cursor,
+and the same transaction re-derives `memory/recent-sessions.md` from the daily files.
+
+`existingThreadIdCharacters` (48,000) bounds the summary model's list of every active thread ID and
+`existingThreadCharacters` (12,000) the full threads chosen as relevant to each chunk; both are
+internal runtime limits, not configuration keys.
+
+`git.maxAutomaticCheckpointsPerLocalDay` is fixed at `1` in v1. The doctor treats a larger value as
+an error. Manual checkpoints require explicit user intent and are not limited by this value.
+
+## Backup remote
+
+The Brain root has no Git remote by default. The optional `git.backup` object enables exactly one
+private backup remote:
+
+```json
+"git": {
+  "localOnly": true,
+  "allowRemote": false,
+  "...": "...",
+  "backup": {
+    "enabled": true,
+    "remote": "backup",
+    "url": "https://github.com/<user>/<private-repo>.git",
+    "pushAfterCheckpoint": true
+  }
+}
+```
+
+- Absent, or `enabled: false`: unchanged behavior; every checkpoint, Doctor, and the Fast and Full
+  updaters require zero Brain-root remotes. The package default configuration leaves the key absent.
+- `remote` is a safe remote name (letters, digits, `-`, `_`, `.`). `url` is an `https://` or
+  `ssh://` URL, an scp-style `user@host:path`, a `file:///` URL, or an absolute local path. A URL with
+  embedded credentials (`https://user:token@...` or `https://token@...`) is rejected; authenticate
+  through Git's credential manager or SSH keys instead. `url` must be non-empty when enabled.
+- Enabled: the only allowed remote is `remote`, with exactly `url` and no separate push URL. A
+  missing remote is added by the next checkpoint; a different URL or any other remote fails the
+  checkpoint and Doctor and is never rewritten or removed automatically. `localOnly: true` and
+  `allowRemote: false` keep their meaning: no remote other than the backup.
+- With `pushAfterCheckpoint: true`, every checkpoint run (automatic and manual, including a no-op)
+  ends with `git push --no-follow-tags <remote> <HEAD commit>:refs/heads/<current branch>` whenever
+  the remote-tracking ref is not already at HEAD, with `GIT_TERMINAL_PROMPT=0`,
+  `GCM_INTERACTIVE=never`, and a 15-minute timeout. It never forces, never pushes tags or other refs,
+  and never prints the URL. A failed push neither undoes nor fails the checkpoint: the outcome
+  (`lastBackupPush`: time, local date, ok, remote, branch, and the commit on success or a one-line
+  content-free reason on failure) is recorded in `.brain/runtime/state/backup-state.json`, and the
+  next checkpoint retries. The automatic checkpoint runs at most once a day, so the backup is daily.
+- Session context warns while the last push failed, and Doctor reports `Git remote policy` and
+  `Backup push status` (offline: Doctor never fetches or pushes).
+
+Enable it only for a private repository you own: the backup holds the whole Brain-root history,
+including `secrets/` in vault mode.
+
+## Paths
+
+Path mappings are fixed constants in v1.0.0: every key maps to the same-named portable root. They are
+present to document the layout, not as customization points. Startup, installer, and doctor reject
+changed mappings. Absolute paths, traversal, reparse points, junctions, and symlinks are rejected.
+
+## Cloud and optional products
+
+`cloudSync.enabled`, `mem0.enabled`, and `persona.enabled` are false. Enabling them is unsupported in
+1.0.0 and requires a future reviewed release rather than an ad hoc configuration change.
+
+The 0.4.2 to 1.0.0 migration changes `brainVersion` to `1.0.0` in place and adds
+`"language": "Turkish"` when no `language` key exists, because every 0.4.2 vault was instructed to
+reply in Turkish; an existing `language` value is kept. It preserves every other property value and
+position, including the `harnesses` block (both `enabled` flags and the Claude Code `summaryModel`,
+`compileModel`, and `summaryMinCharacters` values), the configured Kilo `models.summary` and
+`models.compile` references, the optional `git.backup` and `secrets` blocks, and the existing schema
+version. The 1.0.0 accepted contract is the 0.4.2 contract plus the optional `language` key; the
+installer, the updater, the doctor, and the runtime accept the optional `git.backup` block, the
+optional `secrets` block (exactly `{ "mode": "block" | "vault" }`), and `language` alike. A later
+edge between 1.x releases is version-only unless its specification says otherwise: it changes
+`brainVersion` in place and preserves every other property, the reply language included.
+
+Between releases, a source change that needs a new configuration property declares a data step
+(`data-steps/`, operation `json-add-property`) that the Fast route applies: it adds the property only
+when it is absent, keeps any existing value, is backed up and reversed by Rollback, and must leave a
+configuration that the source contract accepts. A later release that absorbs the step lists it in its
+migration `dataSteps` and extends its configuration contract.
+
+Summary and compile settings remain model IDs only; there are no Brain automation variant fields.
+
+## Local state
+
+`memory/processed-daily.json` is portable, automation-owned, and checkpointed. Its strict deterministic
+schema records only exact event ID and source digest pairs. Migration tooling may bootstrap validated
+legacy pairs through the create-once runtime contract, but runtime compilation never infers processed
+state from dates or broad content digests and fails closed when the ledger is absent.
+The 0.4.2-to-1.0.0 updater preserves the ledger's processed pairs and their count and changes only
+its `$schema` identity from the legacy identity of the pre-1.0 releases to
+`firstbrain://processed-daily/v1` (through the identity data step, at equal length); it validates
+processed pairs against current daily provenance and requires the ledger throughout Verify. The
+runtime reads either `$schema` throughout 1.x and writes the current one on the next compile. Every
+other migration edge preserves the exact existing ledger bytes and pair count, verifies every
+processed pair against current daily provenance, and activates only after the ledger and managed
+payload pass Verify.
+
+`.brain/runtime/state` is ignored by Git. It may contain leased PID/nonce/time lock ownership, hashed
+cursors and offsets, content-free retry/health metadata, child IDs awaiting cleanup, active or
+abandoned write-ahead transaction journals, the automatic-checkpoint date, and the Claude Code
+session index (`claude-sessions.json`, which records only per-session size, modification time, and a
+completion flag). It must never contain prompts, responses, transcripts, provider tokens, or API
+keys. A proven complete or rolled-back runtime transaction is removed immediately; active and pending
+recovery evidence is retained. Compile state also stores a content-free union of generated paths
+awaiting automatic checkpoint. Cursors, deduplication state, and compile state are shared by both
+harnesses; Claude Code session logs under `~/.claude/projects/` are read transiently by the adapter
+and are never copied into the vault.
+
+Kilo plugin health is written to `.brain/runtime/state/plugin-health.json` with deterministic codes
+only; it contains no raw content or personal session titles. `KILO_PURE=1` disables external plugins
+and therefore disables FirstBrain until Kilo is restarted without pure mode.
+
+Claude Code adapter health is written to `.brain/runtime/state/claude-health.json` with the same
+content-free rule: `{ schemaVersion: 1, adapter: "firstbrain-claude", version, status, code, stage,
+updatedAt, lastFailure }`, where `status` is `healthy`, `pending`, `degraded`, `failed`, or
+`disabled`. A source read failure adds a content-free `lastFailure.detail` (reason, OS error code,
+session ID) that doctor prints with the last failure. Doctor reads only the active harness's health
+as authoritative; the inactive harness's stale health is reported as a warning rather than a failure.
+A health record written by a pre-1.0 release (with the adapter or plugin name of the pre-1.0
+identity) is treated as stale, not malformed, until the next hook or Kilo start rewrites it.
+
+The Claude Code adapter marks its own `claude -p` children with `FIRSTBRAIN_INTERNAL=1`; the hooks
+do nothing when `FIRSTBRAIN_INTERNAL=1` or its deprecated pre-1.0 equivalent is set, so external
+integrations (for example a status line) written for an earlier release keep working throughout 1.x.

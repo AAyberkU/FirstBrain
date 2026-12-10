@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "package": "firstbrain",
+  "version": "1.0.0",
+  "supportedKiloVersion": "7.8.1",
+  "minimumClaudeCodeVersion": "2.1.277",
+  "requiredModels": ["openai/gpt-6-luna", "openai/gpt-6-sol"],
+  "generatedUtc": null,
+  "hashAlgorithm": "SHA-256",
+  "requiredPlugin": "release/payload/.kilo/plugin/firstbrain.mjs",
+  "finalizeVersion": "release/finalize/.firstbrain-version",
+  "files": [],
+  "note": "Template only. build-release.mjs generates release/manifest.json after inserting and hashing the reviewed plugin."
+}

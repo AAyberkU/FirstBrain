@@ -1,0 +1,11 @@
+{
+  "$schema": "../data-step.schema.json",
+  "schemaVersion": 1,
+  "package": "kilo-brain",
+  "id": "2026-10-25-knowledge-duplicate-sections",
+  "description": "Removes from existing compiled knowledge notes the title heading the compile model repeated right after the runtime heading and a model-written Source digests section of only digest items directly before the runtime provenance footer; the runtime now strips both before persisting.",
+  "writes": ["knowledge/concepts/*.md"],
+  "operations": [
+    { "op": "knowledge-duplicate-sections" }
+  ]
+}

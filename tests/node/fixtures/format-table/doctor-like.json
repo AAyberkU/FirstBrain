@@ -1,0 +1,36 @@
+{
+  "name": "doctor-like",
+  "rows": [
+    {
+      "Check": "Current-directory markers",
+      "Status": "PASS",
+      "Detail": "AGENTS.md and .brain/config.json are present."
+    },
+    {
+      "Check": "Installed managed manifest",
+      "Status": "PASS",
+      "Detail": "42 managed payload hashes and runtime version are recorded."
+    },
+    {
+      "Check": "Kilo CLI and model catalog",
+      "Status": "WARN",
+      "Detail": "Installed Kilo 7.8.8 differs from the tested 7.8.1; configured model references and project configuration are valid. This is not a failure."
+    },
+    {
+      "Check": "DEV overlay ledger",
+      "Status": "PASS",
+      "Detail": "Installed 0.4.2 + DEV overlay 1a2b3c4d (layer 2, source commit abcdef0 with uncommitted changes): 3 changed, 1 added, 0 removed path(s), 0 data step(s); official version remains 0.4.2. Kilo: restart Kilo without --pure to load the changed files (a plugin change also needs a fresh healthy plugin record). Claude Code: start a new session to load changed instruction files, skills, and settings. Claude Code: changed adapter and runtime code and configuration take effect on the next hook invocation."
+    },
+    {
+      "Check": "DEV overlay test gate",
+      "Status": "INFO",
+      "Detail": "The latest Fast layer passed the quick source test gate."
+    },
+    {
+      "Check": "Working tree status",
+      "Status": "WARN",
+      "Detail": "There are uncommitted local changes; this is allowed between checkpoints."
+    }
+  ],
+  "output": "\r\nCheck                      Status Detail                                                                                                                                                                                                        \r\n-----                      ------ ------                                                                                                                                                                                                        \r\nCurrent-directory markers  PASS   AGENTS.md and .brain/config.json are present.                                                                                                                                                                 \r\nInstalled managed manifest PASS   42 managed payload hashes and runtime version are recorded.                                                                                                                                                   \r\nKilo CLI and model catalog WARN   Installed Kilo 7.8.8 differs from the tested 7.8.1; configured model references and project configuration are valid. This is not a failure.                                                                   \r\nDEV overlay ledger         PASS   Installed 0.4.2 + DEV overlay 1a2b3c4d (layer 2, source commit abcdef0 with uncommitted changes): 3 changed, 1 added, 0 removed path(s), 0 data step(s); official version remains 0.4.2. Kilo: restart Kilo   \r\n                                  without --pure to load the changed files (a plugin change also needs a fresh healthy plugin record). Claude Code: start a new session to load changed instruction files, skills, and settings. Claude Code:   \r\n                                  changed adapter and runtime code and configuration take effect on the next hook invocation.                                                                                                                   \r\nDEV overlay test gate      INFO   The latest Fast layer passed the quick source test gate.                                                                                                                                                      \r\nWorking tree status        WARN   There are uncommitted local changes; this is allowed between checkpoints.                                                                                                                                     \r\n\r\n\r\n"
+}

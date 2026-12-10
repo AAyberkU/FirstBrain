@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FirstBrain declarative migration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "package", "from", "to", "replaceManagedPaths", "removeManagedPaths", "mutableConfig", "preservedPaths", "rollback", "gates"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "package": {
+      "description": "The package of the target release (the updater loads only the edge to its own version).",
+      "const": "firstbrain"
+    },
+    "identity": {
+      "description": "Predecessor identity of the 0.4.2 -> 1.0.0 edge, whose predecessor carries the pre-1.0 identity: the installed predecessor manifest and an absorbed DEV overlay ledger carry the legacy package id fromPackage, the predecessor version marker is the legacy marker file fromVersionMarker, and Finalize moves it to toVersionMarker. The values are fixed compatibility constants. Absent (every later edge) means the predecessor already has this package's identity and marker.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromPackage", "fromVersionMarker", "toVersionMarker"],
+      "properties": {
+        "fromPackage": { "enum": ["kilo-brain"] },
+        "fromVersionMarker": { "const": ".beyin-version" },
+        "toVersionMarker": { "const": ".firstbrain-version" }
+      }
+    },
+    "from": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "to": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "replaceManagedPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "addManagedPaths": {
+      "description": "Create-only managed paths introduced by the target release. Each must be absent in the target before Apply (unless an absorbed overlay added it); rollback deletes only files the transaction created. The installed predecessor manifest equals replaceManagedPaths plus removeManagedPaths; the target release managed set equals replaceManagedPaths plus addManagedPaths.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "removeManagedPaths": {
+      "description": "Predecessor managed paths the target release no longer ships (supported from the 0.4.2-to-1.0.0 edge on). Each is backed up externally, deleted by Apply, recreated byte-for-byte by rollback, and its deletion is committed by Finalize.",
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "dataSteps": {
+      "description": "Optional reviewed data-step ids from data-steps/index.json that Apply runs idempotently (journaled with verified backups and reverted by rollback). A step a Fast overlay already applied is a no-op.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$" },
+      "uniqueItems": true
+    },
+    "devOverlay": {
+      "description": "How the updater treats an active Fast (DEV overlay) ledger on the predecessor installation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeOverlay", "pendingOverlay", "acceptedLedgerSchemas"],
+      "properties": {
+        "activeOverlay": { "const": "absorb" },
+        "pendingOverlay": { "const": "block" },
+        "acceptedLedgerSchemas": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "uniqueItems": true }
+      }
+    },
+    "mutableConfig": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "fromSchemaVersion", "toSchemaVersion", "onlyChangedProperty", "preserveOtherProperties"],
+          "properties": {
+            "path": { "const": ".brain/config.json" },
+            "fromSchemaVersion": { "const": 1 },
+            "toSchemaVersion": { "const": 1 },
+            "onlyChangedProperty": { "const": "brainVersion" },
+            "preserveOtherProperties": { "const": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "fromSchemaVersion", "toSchemaVersion", "allowedChangedProperties", "exactModelReplacements", "preserveCustomModelReferences", "preserveOtherProperties"],
+          "properties": {
+            "path": { "const": ".brain/config.json" },
+            "fromSchemaVersion": { "const": 1 },
+            "toSchemaVersion": { "const": 1 },
+            "allowedChangedProperties": {
+              "const": ["brainVersion", "models.summary", "models.compile"]
+            },
+            "exactModelReplacements": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["summary", "compile"],
+              "properties": {
+                "summary": { "$ref": "#/$defs/modelReplacement" },
+                "compile": { "$ref": "#/$defs/modelReplacement" }
+              }
+            },
+            "preserveCustomModelReferences": { "const": true },
+            "preserveOtherProperties": { "const": true }
+          }
+        },
+        {
+          "description": "Additive migration: changes only the listed properties, copies each added top-level property from the release payload configuration, and preserves every other property value.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "fromSchemaVersion", "toSchemaVersion", "changedProperties", "addedProperties", "addedValuesSource", "preserveOtherProperties"],
+          "properties": {
+            "path": { "const": ".brain/config.json" },
+            "fromSchemaVersion": { "const": 1 },
+            "toSchemaVersion": { "const": 1 },
+            "changedProperties": { "const": ["brainVersion"] },
+            "addedProperties": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "addedValuesSource": { "const": "release/payload/.brain/config.json" },
+            "preserveOtherProperties": { "const": true }
+          }
+        },
+        {
+          "description": "Version-and-defaults migration: changes only brainVersion and adds each listed top-level property with its reviewed value, directly after brainVersion, only when the predecessor configuration lacks it (0.4.2 -> 1.0.0 adds the reply language Turkish, the language every 0.4.2 vault was instructed to use); every other property value and position is preserved.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "fromSchemaVersion", "toSchemaVersion", "changedProperties", "addedWhenAbsent", "preserveOtherProperties"],
+          "properties": {
+            "path": { "const": ".brain/config.json" },
+            "fromSchemaVersion": { "const": 1 },
+            "toSchemaVersion": { "const": 1 },
+            "changedProperties": { "const": ["brainVersion"] },
+            "addedWhenAbsent": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["language"],
+              "properties": {
+                "language": { "type": "string", "minLength": 1, "maxLength": 64 }
+              }
+            },
+            "preserveOtherProperties": { "const": true }
+          }
+        }
+      ]
+    },
+    "mutableGitIgnore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "fromPolicy", "toPolicy", "preserveOtherBytes", "deriveIndependentWorkspaceChildren"],
+      "properties": {
+        "path": { "const": ".gitignore" },
+        "fromPolicy": { "const": "legacy-workspace-default-deny-v1" },
+        "toPolicy": { "const": "hybrid-workspace-independent-block-v1" },
+        "preserveOtherBytes": { "const": true },
+        "deriveIndependentWorkspaceChildren": { "const": true }
+      }
+    },
+    "processedDailyLedger": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sourcePattern", "bootstrap", "requireAbsent"],
+          "properties": {
+            "path": { "const": "memory/processed-daily.json" },
+            "sourcePattern": { "const": "memory/daily/*.md" },
+            "bootstrap": { "const": "all-existing-valid-pairs" },
+            "requireAbsent": { "const": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sourcePattern", "preserve", "requirePresent"],
+          "properties": {
+            "path": { "const": "memory/processed-daily.json" },
+            "sourcePattern": { "const": "memory/daily/*.md" },
+            "preserve": { "const": "exact-existing-ledger" },
+            "requirePresent": { "const": true }
+          }
+        }
+      ]
+    },
+    "preservedPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "rollback": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "gates": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "modelReplacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "pattern": "^[A-Za-z0-9._~-]+/[^\\s]+$" },
+        "to": { "type": "string", "pattern": "^[A-Za-z0-9._~-]+/[^\\s]+$" }
+      }
+    }
+  }
+}

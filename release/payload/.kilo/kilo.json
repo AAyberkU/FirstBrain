@@ -1,0 +1,9 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "share": "disabled",
+  "snapshot": false,
+  "lsp": true,
+  "permission": {
+    "lsp": "allow"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "hyphen-break",
+  "rows": [
+    {
+      "Check": "Hyphen",
+      "Status": "PASS",
+      "Detail": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh non-breaking-hyphenated-token-here and more"
+    }
+  ],
+  "output": "\r\nCheck  Status Detail                                                                                                                                                                                                                            \r\n-----  ------ ------                                                                                                                                                                                                                            \r\nHyphen PASS   hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh      \r\n              non-breaking-hyphenated-token-here and more                                                                                                                                                                                       \r\n\r\n\r\n"
+}

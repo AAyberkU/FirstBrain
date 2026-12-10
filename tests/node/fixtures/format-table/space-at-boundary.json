@@ -1,0 +1,11 @@
+{
+  "name": "space-at-boundary",
+  "rows": [
+    {
+      "Check": "Check",
+      "Status": "Status",
+      "Detail": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc tail"
+    }
+  ],
+  "output": "\r\nCheck Status Detail                                                                                                                                                                                                                             \r\n----- ------ ------                                                                                                                                                                                                                             \r\nCheck Status ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\r\n              tail                                                                                                                                                                                                                              \r\n\r\n\r\n"
+}

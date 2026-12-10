@@ -1,0 +1,11 @@
+{
+  "name": "embedded-newline",
+  "rows": [
+    {
+      "Check": "Lines",
+      "Status": "PASS",
+      "Detail": "first line\nsecond line\n\nfourth after blank"
+    }
+  ],
+  "output": "\r\nCheck Status Detail                                    \r\n----- ------ ------                                    \r\nLines PASS   first line                                \r\n             second line                               \r\n                                                       \r\n             fourth after blank                        \r\n\r\n\r\n"
+}

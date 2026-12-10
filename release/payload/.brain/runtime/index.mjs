@@ -1,0 +1,88 @@
+export { atomicWriteFile, atomicWriteJson, inspectTransaction, readJson, recoverTransactions, transactionalWriteFiles } from './lib/atomic-write.mjs';
+export { acquireFileLock, withFileLock } from './lib/file-lock.mjs';
+export { assertNoReparsePath, assertRelativePath, isInside, PORTABLE_ROOTS, resolveVaultPath } from './lib/path-policy.mjs';
+export { SECRET_REFERENCE, SECRETS_MODES, containsCredential, redactCredentials, secretsModeOf } from './lib/validate.mjs';
+export { DEFAULT_LANGUAGE, LANGUAGE_REQUIREMENT, isValidLanguage, replyLanguageLine, replyLanguageOf } from './lib/validate.mjs';
+export * as identity from './lib/identity.mjs';
+export { BACKUP_CONFIG_REQUIREMENT, SUMMARY_LIMITS, assertAcceptedConfig, isSafeBackupRemoteName, isSafeBackupUrl, isValidBackupConfig, assertSafePersistentContent, assertSafePersistentText, fitSummaryToLimits, validateKnowledge, validateKnowledgeOperation, validateKnowledgeSlug, validatePerson, validatePersonName, validateSummary } from './lib/validate.mjs';
+export { BACKUP_STATE_FILE, backupPushArguments, backupPushFailureReason, checkRemotePolicy, createCheckpoint, planWorkspaceIgnoreBlock, pushBackup, syncWorkspaceIgnoreBlock } from './git-checkpoint.mjs';
+export {
+  AUTOMATION_LIMITS,
+  BrainError,
+  COMPILE_STALL_HOURS,
+  COMPILE_SYSTEM,
+  PACKAGE_ID,
+  PACKAGE_VERSION,
+  SUMMARY_SYSTEM,
+  UPDATE_PENDING_FILE,
+  VERSION_MARKER,
+  automaticCheckpoint,
+  boundedMemory,
+  checkpointFailureMessage,
+  boundedThreadList,
+  compileNotice,
+  compileResult,
+  compileResultLine,
+  digest,
+  forceCompile,
+  isBrainError,
+  localDate,
+  markAutomaticFinalize,
+  maybeCompile,
+  messageDigest,
+  nextSourceChunk,
+  parseStrictJsonText,
+  pendingSourceCharacters,
+  readCursor,
+  summarizeSession,
+  summaryResult,
+  summaryThreadContext,
+  updatePending,
+  verifyInstallation,
+  verifyManagedFileHashes,
+} from './automation.mjs';
+export {
+  bootstrapProcessedDailyLedger,
+  inspectCompiledKnowledge,
+  normalizeCompiledKnowledgeBody,
+  persistCompiledKnowledge,
+  persistCompiledKnowledgeBatch,
+  persistCompiledKnowledgeOperations,
+  persistKnowledgeReview,
+  readCompiledKnowledgeArticle,
+  readCompiledKnowledgeCatalog,
+  readProcessedDailyLedger,
+  recordedKnowledgeSourceDigests,
+  serializeProcessedDailyLedger,
+  validateProcessedDailyLedger,
+  withoutDuplicatedRuntimeSections,
+} from './knowledge-store.mjs';
+export {
+  RECENT_SESSION_LIMIT,
+  RECENT_SESSION_SCAN_DAYS,
+  RECENT_SESSION_THREAD_LIMIT,
+  RECENT_SESSIONS_FILE,
+  RECENT_SESSIONS_HEADER,
+  assertValidatedSummaryEntryWithinLimit,
+  mergeActiveThreads,
+  parseValidatedSummaryDocument,
+  persistValidatedSummary,
+  persistValidatedSummaryBatch,
+  readActiveThreads,
+  recentSessionsBody,
+  recentSessionsContent,
+  renderRecentSessions,
+  serializedValidatedSummaryEntryCharacters,
+  summaryEntryOutline,
+  summarySessionIdentity,
+} from './memory-store.mjs';
+export {
+  PEOPLE_INDEX_END,
+  PEOPLE_INDEX_START,
+  PERSON_BLOCK_END,
+  PERSON_BLOCK_START,
+  inspectPeopleIndex,
+  inspectPersonNote,
+  personCompileContext,
+  personIdentity,
+} from './knowledge-store.mjs';

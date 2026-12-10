@@ -1,0 +1,32 @@
+# Credentials and machine-local configuration
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+
+# FirstBrain local runtime state
+.brain/runtime/state/*
+!.brain/runtime/state/.gitkeep
+
+# Obsidian configuration and machine-local state
+.obsidian/
+.trash/
+
+# Claude Code machine-local instructions and settings
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Common local artifacts
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+*.orig
+node_modules/
+
+# Workspace children without .git are owned by Brain root Git.
+# Direct children with a .git file or directory are independent and explicitly ignored.
+# firstbrain:workspace-independent:start
+# firstbrain:workspace-independent:end

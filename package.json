@@ -1,0 +1,25 @@
+{
+  "name": "firstbrain",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A local, Markdown-first memory runtime for coding agents (Claude Code primary, Kilo experimental).",
+  "license": "MIT",
+  "author": "Ahmet Ayberk Uzun (https://github.com/AAyberkU)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AAyberkU/FirstBrain.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AAyberkU/FirstBrain/issues"
+  },
+  "homepage": "https://github.com/AAyberkU/FirstBrain#readme",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "test": "node tests/run-all.mjs --gate quick",
+    "test:full": "node tests/run-all.mjs --gate full",
+    "build": "node scripts/build-release.mjs --output-directory dist"
+  }
+}

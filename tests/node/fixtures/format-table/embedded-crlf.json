@@ -1,0 +1,11 @@
+{
+  "name": "embedded-crlf",
+  "rows": [
+    {
+      "Check": "Lines",
+      "Status": "PASS",
+      "Detail": "first line\r\nsecond line"
+    }
+  ],
+  "output": "\r\nCheck Status Detail                 \r\n----- ------ ------                 \r\nLines PASS   first line             \r\n             second line            \r\n\r\n\r\n"
+}

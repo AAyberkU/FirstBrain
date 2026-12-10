@@ -1,0 +1,144 @@
+{
+  "$schema": "../migration.schema.json",
+  "schemaVersion": 1,
+  "package": "firstbrain",
+  "identity": {
+    "fromPackage": "kilo-brain",
+    "fromVersionMarker": ".beyin-version",
+    "toVersionMarker": ".firstbrain-version"
+  },
+  "from": "0.4.2",
+  "to": "1.0.0",
+  "replaceManagedPaths": [
+    ".brain/managed/README.md",
+    ".brain/runtime/README.md",
+    ".brain/runtime/VERSION",
+    ".brain/runtime/automation.mjs",
+    ".brain/runtime/claude/adapter.mjs",
+    ".brain/runtime/claude/brain-claude.mjs",
+    ".brain/runtime/git-checkpoint.mjs",
+    ".brain/runtime/index.mjs",
+    ".brain/runtime/knowledge-store.mjs",
+    ".brain/runtime/lib/atomic-write.mjs",
+    ".brain/runtime/lib/file-lock.mjs",
+    ".brain/runtime/lib/path-policy.mjs",
+    ".brain/runtime/lib/validate.mjs",
+    ".brain/runtime/memory-store.mjs",
+    ".brain/runtime/schemas/config.schema.json",
+    ".brain/runtime/schemas/knowledge.schema.json",
+    ".brain/runtime/schemas/summary.schema.json",
+    ".brain/runtime/state/.gitkeep",
+    ".claude/settings.json",
+    ".claude/skills/brain-capture/SKILL.md",
+    ".claude/skills/brain-checkpoint/SKILL.md",
+    ".claude/skills/brain-compile/SKILL.md",
+    ".claude/skills/brain-doctor/SKILL.md",
+    ".claude/skills/brain-remember/SKILL.md",
+    ".claude/skills/brain-status/SKILL.md",
+    ".kilo/command/brain-capture.md",
+    ".kilo/command/brain-checkpoint.md",
+    ".kilo/command/brain-compile.md",
+    ".kilo/command/brain-doctor.md",
+    ".kilo/command/brain-remember.md",
+    ".kilo/command/brain-status.md",
+    ".kilo/kilo.json",
+    ".kilo/plugin/PLUGIN_REQUIRED.md",
+    ".kilo/skill/brain-doctor/SKILL.md",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "addManagedPaths": [
+    ".brain/managed/scripts/brain-checkpoint.mjs",
+    ".brain/managed/scripts/brain-doctor.mjs",
+    ".brain/runtime/doctor/brain-common.mjs",
+    ".brain/runtime/doctor/brain-doctor-core.mjs",
+    ".brain/runtime/doctor/compat.mjs",
+    ".brain/runtime/doctor/dev-overlay.mjs",
+    ".brain/runtime/doctor/safety.mjs",
+    ".brain/runtime/doctor/table.mjs",
+    ".brain/runtime/knowledge-review.mjs",
+    ".brain/runtime/lib/identity.mjs",
+    ".brain/runtime/thread-review.mjs",
+    ".kilo/plugin/firstbrain.js",
+    ".kilo/plugin/firstbrain.mjs"
+  ],
+  "removeManagedPaths": [
+    ".brain/managed/scripts/brain-checkpoint.ps1",
+    ".brain/managed/scripts/brain-doctor.ps1",
+    ".brain/runtime/powershell/Brain.Common.ps1",
+    ".brain/runtime/powershell/Brain.Doctor.ps1",
+    ".kilo/plugin/kilo-brain.js",
+    ".kilo/plugin/kilo-brain.mjs"
+  ],
+  "dataSteps": [
+    "2026-10-25-recent-sessions",
+    "2026-10-25-knowledge-duplicate-sections",
+    "2026-12-10-firstbrain-identity"
+  ],
+  "devOverlay": {
+    "activeOverlay": "absorb",
+    "pendingOverlay": "block",
+    "acceptedLedgerSchemas": [
+      1,
+      2
+    ]
+  },
+  "mutableConfig": {
+    "path": ".brain/config.json",
+    "fromSchemaVersion": 1,
+    "toSchemaVersion": 1,
+    "changedProperties": [
+      "brainVersion"
+    ],
+    "addedWhenAbsent": {
+      "language": "Turkish"
+    },
+    "preserveOtherProperties": true
+  },
+  "processedDailyLedger": {
+    "path": "memory/processed-daily.json",
+    "sourcePattern": "memory/daily/*.md",
+    "preserve": "exact-existing-ledger",
+    "requirePresent": true
+  },
+  "preservedPaths": [
+    "every processed-daily ledger pair and the pair count; the only byte change is the ledger identity ($schema kilo-brain://processed-daily/v1 -> firstbrain://processed-daily/v1) the declared identity data step makes",
+    "every validated daily summary body and identity (eventId and sourceDigest); the only byte change in daily files is the 10-byte family token of each exact summary marker line",
+    "compiled concepts and their provenance, except duplicate sections the declared knowledge data step consolidates",
+    "all accepted configuration properties outside brainVersion, including the complete harnesses block, both enabled flags, custom Kilo model references, Claude Code model values, summaryMinCharacters, the optional git.backup block, the optional secrets block, an existing language value, and property order; language is added (Turkish) only when absent",
+    "templates and user-owned portable Markdown, except the generated continuity sections the declared recent-sessions data step owns and the generated marker lines the identity step renames (people notes keep every byte outside their two block marker lines)",
+    "workspace content and independent child Git metadata",
+    ".gitignore, except the two workspace-independent marker lines and the exact seeded comment line the identity step renames; .ignore and .obsidian unchanged",
+    "machine-local CLAUDE.local.md and .claude/settings.local.json",
+    ".brain/runtime/state except the temporary package-update pending marker, the runtime write locks held during Apply and Rollback, and the absorbed DEV overlay ledger",
+    "Git remotes, including the configured git.backup remote, user Git configuration, and the history and authors of every earlier commit",
+    "the pre-1.0 external state root (%LOCALAPPDATA%\\KiloBrain), which is only read for the unfinished-work check and never written or migrated"
+  ],
+  "rollback": [
+    "Journal every replaced and removed managed destination, the mutable config, every file a data step changes, and any absorbed DEV overlay ledger with verified external byte-for-byte backups under the new %LOCALAPPDATA%\\FirstBrain root before target mutation; backups of overlaid paths capture the overlaid bytes, so a rollback returns to the exact overlaid state.",
+    "This edge removes the four PowerShell managed files of 0.4.2 and the two kilo-brain Kilo plugin files; rollback recreates each byte-for-byte (with any directory Apply removed because it became empty). The addManagedPaths (including the firstbrain plugin files) are create-only and rollback deletes them again, except a path an absorbed overlay had already added, which is replaced from its verified overlay bytes and restored by rollback.",
+    "Every file the identity data step renamed is restored byte-for-byte; a data-step file edited after Apply is never overwritten: an identity-step file gets its firstbrain markers renamed back in place, any other edited file keeps its live bytes, and a copy of the live bytes is saved beside the backups with a warning.",
+    "Hash-bind the processed-daily ledger (source bytes, expected bytes after the identity rename, and the identity-independent digest of its pairs) and the validated daily identity set.",
+    "Restore only recognized replaced bytes after a handled Apply failure or an operator rollback (update.mjs --mode rollback, valid in the Applied and Verified states and refused once the upgrade commit exists).",
+    "Never recover an incomplete transaction while its immutable PID/start-time owner is active.",
+    "Record Finalizing before its first mutation, stage through an external alternate index (deletions of removed paths and of .beyin-version included), bind the commit to a journaled exact tree, restore only recognized source-HEAD index state, resume a validated target commit, recognize an already promoted .firstbrain-version, and complete the deletion of a .beyin-version that still holds exactly 0.4.2."
+  ],
+  "gates": [
+    "Release manifest identity (firstbrain 1.0.0), the minimum Claude Code version declaration, and every release file hash pass before mutation.",
+    "Plan and Apply refuse while the pre-1.0 transaction root records unfinished work for this vault: an update.lock directory, or an install, update, or DEV overlay journal that is not Complete or RolledBack.",
+    "A pending or interrupted DEV overlay transaction (dev-overlay-pending.json) blocks every updater mode until the Fast route of the installed release recovers it (local-update.ps1 -Mode Rollback from a 0.4.2 source).",
+    "An active DEV overlay ledger must be intact: hash-bound to the exact installed 0.4.2 manifest bytes and version, with package kilo-brain and a valid revision digest; it is absorbed, not refused.",
+    "Every data step recorded by an absorbed overlay ledger must be declared, with identical spec bytes, in dataSteps; the identity step 2026-12-10-firstbrain-identity is declared last.",
+    "The installed manifest identity is exactly kilo-brain 0.4.2, the working and HEAD .beyin-version are exactly 0.4.2, .firstbrain-version does not exist yet, and no Brain-root Git remote exists other than the configured git.backup remote with exactly its URL and no push URL.",
+    "The installed 0.4.2 manifest has exactly the replaceManagedPaths plus removeManagedPaths set and every current managed file matches its recorded hash and size, or exactly its overlay ledger record when an overlay is active.",
+    "The target release managed set is exactly replaceManagedPaths plus addManagedPaths.",
+    "The source configuration passes the 0.4.2 accepted-config contract (an optional git.backup block and an optional secrets block with mode block or vault included); the migrated configuration passes the 1.0.0 contract, changes brainVersion in place, adds language (Turkish) directly after brainVersion only when absent, and preserves every other property value and position.",
+    "The identity step refuses before mutation, naming every offending file, when a target has a line with a kilo-brain marker prefix that is not an exact marker of its kind, a marker pair that mixes the families, non-UTF-8 bytes in a file that mentions kilo-brain, or a ledger whose legacy identity is not exactly its top-level $schema; every candidate is checked to change only the 10-byte family tokens.",
+    "Every processed ledger pair has an exact current validated daily marker (either family, never mixed within a pair); the ledger pairs stay identical through Verify.",
+    "When harnesses.kilo.enabled, the Kilo CLI runs and configured model references occur in the provider catalog without a model request; a Kilo version other than the tested 7.8.1 is reported as a warning and never blocks the upgrade. Kilo stays stopped from Apply through Finalize, so the old and new plugin files are never loaded together.",
+    "When harnesses.claudeCode.enabled, the Claude Code CLI version is probed without a model request; a missing, unparseable, or older-than-2.1.277 CLI is reported as a warning and never blocks the upgrade.",
+    "Apply and Rollback hold the runtime write locks from the data-step evaluation through the last data promotion or restoration.",
+    "Verify proves all target managed hashes, the absence of every removed path, the retired overlay ledger, exact daily identity-set stability, the renamed processed-daily ledger identity with unchanged pairs, zero remaining legacy identity marker lines, and hybrid workspace ownership while .beyin-version and the installed manifest remain 0.4.2.",
+    "Finalize rejects unrelated staged, unstaged, or untracked work, stages only upgrade-owned paths (deletions of removed paths and of .beyin-version included), stages no workspace content, commits the exact journaled package tree as FirstBrain Updater, writes the 1.0.0 installed manifest, writes .firstbrain-version last, and then deletes .beyin-version."
+  ]
+}

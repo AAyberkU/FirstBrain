@@ -1,0 +1,21 @@
+{
+  "name": "all-short-details",
+  "rows": [
+    {
+      "Check": "One",
+      "Status": "PASS",
+      "Detail": "ok"
+    },
+    {
+      "Check": "Two words",
+      "Status": "INFO",
+      "Detail": "fine"
+    },
+    {
+      "Check": "Three",
+      "Status": "FAIL",
+      "Detail": "no"
+    }
+  ],
+  "output": "\r\nCheck     Status Detail\r\n-----     ------ ------\r\nOne       PASS   ok    \r\nTwo words INFO   fine  \r\nThree     FAIL   no    \r\n\r\n\r\n"
+}

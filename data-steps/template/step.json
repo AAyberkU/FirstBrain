@@ -1,0 +1,18 @@
+{
+  "$schema": "../data-step.schema.json",
+  "schemaVersion": 1,
+  "package": "firstbrain",
+  "id": "yyyy-mm-dd-short-name",
+  "description": "What existing vault data this step changes and which source change needs it.",
+  "writes": ["memory/*.md"],
+  "operations": [
+    {
+      "op": "markdown-ensure-block",
+      "glob": "memory/*.md",
+      "begin": "<!-- firstbrain:example:start -->",
+      "end": "<!-- firstbrain:example:end -->",
+      "content": "Generated example section.",
+      "placement": "end"
+    }
+  ]
+}

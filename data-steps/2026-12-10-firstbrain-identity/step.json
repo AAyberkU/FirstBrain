@@ -1,0 +1,9 @@
+{
+  "$schema": "../data-step.schema.json",
+  "schemaVersion": 1,
+  "package": "firstbrain",
+  "id": "2026-12-10-firstbrain-identity",
+  "description": "Renames the generated kilo-brain markers (summary entries, continuity, person and people-index blocks, workspace-independent .gitignore block), the seeded .gitignore state comment, and the processed-daily ledger identity to firstbrain; changes no other byte.",
+  "writes": ["memory/daily/*.md", "memory/threads.md", "memory/recent-sessions.md", "memory/processed-daily.json", "people/*.md", ".gitignore"],
+  "operations": [{ "op": "identity-markers" }]
+}

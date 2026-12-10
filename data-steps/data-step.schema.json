@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "firstbrain://data-steps/step/v1",
+  "title": "FirstBrain data step",
+  "description": "An idempotent, declarative transformation of existing vault data, run by the Fast route and optionally by a Full migration (migration.json dataSteps).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "package", "id", "description", "writes", "operations"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "package": {
+      "description": "firstbrain for every step. The second value is the legacy package id of the pre-1.0 identity, valid only for the frozen steps 2026-10-25-recent-sessions and 2026-10-25-knowledge-duplicate-sections, whose specification bytes are recorded by installed vaults and never change.",
+      "enum": ["firstbrain", "kilo-brain"]
+    },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$" },
+    "description": { "type": "string", "minLength": 1 },
+    "writes": {
+      "description": "Exact vault-relative paths or segment globs (* and ? never cross '/') the step may write. Package-managed paths, .git, workspace, .obsidian, runtime state, the version marker (.firstbrain-version, and the legacy marker file of the pre-1.0 identity), and runtime-owned memory and knowledge are forbidden, except the fixed targets of memory-recent-sessions, knowledge-duplicate-sections, and identity-markers.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "oneOf": [{ "$ref": "#/$defs/markdownEnsureBlock" }, { "$ref": "#/$defs/jsonAddProperty" }, { "$ref": "#/$defs/memoryRecentSessions" }, { "$ref": "#/$defs/knowledgeDuplicateSections" }, { "$ref": "#/$defs/identityMarkers" }] }
+    }
+  },
+  "$defs": {
+    "markdownEnsureBlock": {
+      "description": "Appends begin marker, content, and end marker to every matched Markdown file that lacks the begin marker. A file that already has both markers is left untouched; one marker without the other fails closed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "glob", "begin", "end", "content", "placement"],
+      "properties": {
+        "op": { "const": "markdown-ensure-block" },
+        "glob": { "type": "string", "pattern": "[.]md$" },
+        "begin": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "end": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 20000 },
+        "placement": { "const": "end" }
+      }
+    },
+    "jsonAddProperty": {
+      "description": "Adds a property at pointer when it is absent (after the named sibling, or last). An existing property, whatever its value, is left untouched. A changed file is rewritten as two-space JSON with its line endings preserved.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "path", "pointer", "value"],
+      "properties": {
+        "op": { "const": "json-add-property" },
+        "path": { "type": "string", "pattern": "[.]json$" },
+        "pointer": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 128 } },
+        "value": {},
+        "after": { "type": "string", "minLength": 1 }
+      }
+    },
+    "memoryRecentSessions": {
+      "description": "Creates memory/recent-sessions.md from the validated daily summaries when it is absent (rendered by this package's runtime) and deletes the retired memory/last-session.md while it carries the generated-continuity block. Both paths must be listed in writes; only this operation may name them, and only the Fast route may create or delete files.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "const": "memory-recent-sessions" }
+      }
+    },
+    "knowledgeDuplicateSections": {
+      "description": "Removes, from every compiled knowledge note in knowledge/concepts/ that the runtime can parse, the body lines that repeat the runtime title heading and a model-written Source digests section of only digest items directly before the runtime provenance footer (rendered by this package's runtime). writes must list knowledge/concepts/*.md, which only this operation may name; it changes existing notes only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "const": "knowledge-duplicate-sections" }
+      }
+    },
+    "identityMarkers": {
+      "description": "Moves the legacy marker family of the pre-1.0 identity to firstbrain in place: exact whole-line generated markers (summary entries in memory/daily/*.md, continuity in memory/threads.md and memory/recent-sessions.md, person blocks in people/*.md, the people-index block in people/_index.md, the workspace-independent block and the seeded runtime-state comment in .gitignore) and the top-level $schema of memory/processed-daily.json (rendered by scripts/lib/identity-markers-step.mjs). Only the 10-byte token changes, so sizes and every other byte are preserved; a legacy marker line that is not exact, a pair that mixes families, or a file that is not strict UTF-8 refuses the step. writes must list exactly memory/daily/*.md, memory/threads.md, memory/recent-sessions.md, memory/processed-daily.json, people/*.md, and .gitignore, which only this operation may name; it changes existing files only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "const": "identity-markers" }
+      }
+    }
+  }
+}

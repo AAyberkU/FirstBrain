@@ -109,6 +109,12 @@
       "maxItems": 500,
       "uniqueItems": true
     },
-    "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$" }, "maxItems": 50 }
+    "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$" }, "maxItems": 50 },
+    "keywords": {
+      "description": "Optional search keywords and synonyms in any language; written as a sixth frontmatter line only when not empty. An upsert without keywords keeps the note's current ones.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} .+#/'&-]*$" },
+      "maxItems": 32
+    }
   }
 }

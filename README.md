@@ -166,6 +166,13 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
 - **Unsaved-correction notice**: the summarizer marks corrections and lasting preferences as rule
   candidates. While `memory/rules.md` is unchanged, the next session start lists them once and the
   agent asks whether to save them; nothing is written to the rules automatically.
+- **Vault search**: `node .brain/runtime/knowledge-review.mjs search "<keywords>"` ranks passages of
+  compiled knowledge, threads, and project notes with a prebuilt keyword index (BM25 with case and
+  diacritic folding, light English and Turkish stemming, and typo tolerance; no model, no embeddings,
+  about 0.1 s). The compile writes English and reply-language keywords into each note, and
+  `brain-claude.mjs keywords` backfills older notes. An optional `UserPromptSubmit` hook
+  (`search.autoContext`, off by default) adds up to two matching passages to a prompt, labelled as
+  data; `brain-claude.mjs search-report` shows how often they were opened or cited.
 - **Threads**: open work tracked by stable IDs with explicit open, update, and resolve operations.
   The summarizer sees every active thread ID, so it updates existing work instead of duplicating it.
 - **Knowledge compilation**: a daily pass turns validated summaries into concept notes. Updates
@@ -227,8 +234,8 @@ FirstBrain does not:
 
 - sync to a cloud service, run a server, or push anywhere except an optional backup remote you
   configure;
-- use embeddings, a vector index, or semantic search: retrieval is bounded injection plus the agent
-  reading and searching files;
+- use embeddings, a vector index, or semantic search: retrieval is bounded injection, a local
+  keyword index, and the agent reading and searching files;
 - store raw transcripts, hidden reasoning, or (by default) credentials;
 - ask for an API key: model calls (`sonnet` for summaries and `opus` for the daily compile by
   default) use your Claude Code login and count against your plan's usage;

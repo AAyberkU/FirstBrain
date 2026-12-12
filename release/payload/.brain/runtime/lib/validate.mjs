@@ -402,21 +402,47 @@ export function fitSummaryToLimits(input, options = {}) {
   return fitted;
 }
 
+// Search keywords of a compiled article: short terms and synonyms (any script, for example English and
+// Turkish) that a user might type to find it. Each is one line of 1 to 48 characters that starts with a
+// letter or digit; duplicates (compared case-insensitively) and blank items are dropped.
+export const KNOWLEDGE_KEYWORD_LIMITS = Object.freeze({ items: 32, text: 48 });
+const KEYWORD = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .+#/'&-]*$/u;
+
+export function validateKnowledgeKeywords(value, name = 'keywords') {
+  const items = stringArray(value, name, KNOWLEDGE_KEYWORD_LIMITS.items, KNOWLEDGE_KEYWORD_LIMITS.text);
+  const seen = new Set();
+  const keywords = [];
+  items.forEach((item, index) => {
+    const keyword = item.normalize('NFC').trim().replace(/\s+/gu, ' ');
+    if (!keyword) return;
+    if (!KEYWORD.test(keyword)) throw new Error(`${name}[${index}] has an invalid format.`);
+    const identity = keyword.toLocaleLowerCase('en-US');
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    keywords.push(keyword);
+  });
+  return Object.freeze(keywords);
+}
+
+// `keywords` is optional: an article without it keeps the five-line frontmatter of earlier releases.
 export function validateKnowledge(input, options = {}) {
   if (!plainObject(input)) throw new TypeError('Knowledge article must be a plain object.');
   const value = vaultInput(input, options);
   assertSafePersistentContent(value, '$', options);
-  exactKeys(value, ['slug', 'title', 'body', 'sourceDigests', 'tags']);
+  const keys = ['slug', 'title', 'body', 'sourceDigests', 'tags'];
+  exactKeys(value, Object.hasOwn(value, 'keywords') ? [...keys, 'keywords'] : keys);
   const digests = stringArray(value.sourceDigests, 'sourceDigests', 500, 64, DIGEST).map((item) => item.toLowerCase());
   if (digests.length === 0) throw new Error('sourceDigests must not be empty.');
   if (new Set(digests).size !== digests.length) throw new Error('sourceDigests must be unique.');
-  return Object.freeze({
+  const article = {
     slug: validateKnowledgeSlug(value.slug),
     title: string(value.title, 'title', 1, 200),
     body: string(value.body, 'body', 1, 100_000),
     sourceDigests: digests,
     tags: stringArray(value.tags, 'tags', 50, 64, TAG),
-  });
+  };
+  if (Object.hasOwn(value, 'keywords')) article.keywords = validateKnowledgeKeywords(value.keywords);
+  return Object.freeze(article);
 }
 
 export function validateKnowledgeSlug(value, name = 'slug') {
@@ -592,6 +618,23 @@ export function maintenanceSettings(config) {
   return { ...MAINTENANCE_DEFAULTS, ...block };
 }
 
+// Optional top-level `search` block: `autoContext` (boolean, default false) turns on the Claude Code
+// UserPromptSubmit hint. The same rule is in brain-common.mjs (doctor) and
+// scripts/lib/package-common.mjs (installer and updater).
+export const SEARCH_DEFAULTS = Object.freeze({ autoContext: false });
+export const SEARCH_REQUIREMENT = 'search must be absent or contain only autoContext as a boolean';
+
+export function isValidSearchConfig(value) {
+  return plainObject(value) && Object.entries(value).every(([key, item]) => key === 'autoContext' && typeof item === 'boolean');
+}
+
+// The effective search settings: configured values when the block is valid, defaults otherwise.
+export function searchSettings(config) {
+  const block = config?.search;
+  if (block === undefined || !isValidSearchConfig(block)) return { ...SEARCH_DEFAULTS };
+  return { ...SEARCH_DEFAULTS, ...block };
+}
+
 export function assertAcceptedConfig(config) {
   if (!plainObject(config)) throw new TypeError('Configuration must be a JSON object.');
   const modelPattern = /^[A-Za-z0-9._~-]+\/\S+$/u;
@@ -638,6 +681,7 @@ export function assertAcceptedConfig(config) {
     [config.language === undefined || isValidLanguage(config.language), LANGUAGE_REQUIREMENT],
     [config.secrets === undefined || (exactKeys(config.secrets, ['mode']) && SECRETS_MODES.includes(config.secrets.mode)), 'secrets must be absent or contain only mode "block" or "vault"'],
     [config.maintenance === undefined || isValidMaintenanceConfig(config.maintenance), MAINTENANCE_REQUIREMENT],
+    [config.search === undefined || isValidSearchConfig(config.search), SEARCH_REQUIREMENT],
     [Object.keys(FIXED_PATHS).every((key) => config.paths?.[key] === FIXED_PATHS[key])
       && Object.keys(config.paths ?? {}).length === Object.keys(FIXED_PATHS).length, 'v1 path mappings must use the fixed portable folder names'],
   ];

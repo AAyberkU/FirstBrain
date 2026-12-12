@@ -5,6 +5,7 @@ export { SECRET_REFERENCE, SECRETS_MODES, containsCredential, redactCredentials,
 export { DEFAULT_LANGUAGE, LANGUAGE_REQUIREMENT, isValidLanguage, replyLanguageLine, replyLanguageOf } from './lib/validate.mjs';
 export * as identity from './lib/identity.mjs';
 export { MAINTENANCE_DEFAULTS, MAINTENANCE_REQUIREMENT, isValidMaintenanceConfig, maintenanceSettings } from './lib/validate.mjs';
+export { KNOWLEDGE_KEYWORD_LIMITS, SEARCH_DEFAULTS, SEARCH_REQUIREMENT, isValidSearchConfig, searchSettings, validateKnowledgeKeywords } from './lib/validate.mjs';
 export { BACKUP_CONFIG_REQUIREMENT, SUMMARY_LIMITS, assertAcceptedConfig, isSafeBackupRemoteName, isSafeBackupUrl, isValidBackupConfig, assertSafePersistentContent, assertSafePersistentText, fitSummaryToLimits, validateKnowledge, validateKnowledgeOperation, validateKnowledgeSlug, validatePerson, validatePersonName, validateSummary } from './lib/validate.mjs';
 export { BACKUP_STATE_FILE, backupPushArguments, backupPushFailureReason, checkRemotePolicy, createCheckpoint, planWorkspaceIgnoreBlock, pushBackup, syncWorkspaceIgnoreBlock } from './git-checkpoint.mjs';
 export {
@@ -27,6 +28,7 @@ export {
   digest,
   forceCompile,
   isBrainError,
+  keywordLanguages,
   localDate,
   markAutomaticFinalize,
   maybeCompile,
@@ -59,6 +61,26 @@ export {
   serializeProcessedDailyLedger,
   validateProcessedDailyLedger,
   withoutDuplicatedRuntimeSections,
+} from './knowledge-store.mjs';
+export {
+  SEARCH_ENGINE,
+  SEARCH_INDEX_FILE,
+  SEARCH_LIMITS,
+  SEARCH_USAGE_FILE,
+  SEARCH_USAGE_LIMITS,
+  buildSearchIndex,
+  englishSearchStem,
+  foldSearchText,
+  listSearchSources,
+  readSearchIndex,
+  readSearchUsage,
+  rebuildSearchIndex,
+  searchIndexFreshness,
+  searchIndexQuery,
+  searchQueryTerms,
+  searchVault,
+  turkishSearchStem,
+  updateSearchUsage,
 } from './knowledge-store.mjs';
 export {
   RECENT_SESSION_LIMIT,

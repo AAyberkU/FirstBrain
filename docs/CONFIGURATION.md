@@ -3,8 +3,8 @@
 The installed brain configuration is `.brain/config.json`. Managed Kilo project policy is
 `.kilo/kilo.json`, which fixes `share` to `"disabled"`, `snapshot` to `false`, `lsp` to `true`, and
 `permission.lsp` to `"allow"`. Managed Claude Code project policy is `.claude/settings.json`, which
-sets `autoMemoryEnabled` to `false` and registers the `SessionStart`, `Stop`, `PreCompact`, and
-`SessionEnd` hooks. None of these files contains credentials. Machine-local `CLAUDE.local.md` and
+sets `autoMemoryEnabled` to `false` and registers the `SessionStart`, `UserPromptSubmit`, `Stop`,
+`PreCompact`, and `SessionEnd` hooks. None of these files contains credentials. Machine-local `CLAUDE.local.md` and
 `.claude/settings.local.json` are user-owned and ignored by the payload `.gitignore`.
 
 ## Models
@@ -125,6 +125,30 @@ valid and Fast needs no data step.
   name (never the modification time).
 - `catchUpSessionsPerRun` (1 through 50; default 3): earlier Claude Code sessions one session-start
   catch-up summarizes.
+
+## Search
+
+```json
+{
+  "search": {
+    "autoContext": false
+  }
+}
+```
+
+The optional top-level `search` block holds only `autoContext` (boolean, default `false`); any other
+property or value fails the accepted contract (runtime startup, the installer and updater, and doctor
+validate it alike). The payload configuration omits the block, so the per-prompt context is off and
+existing configurations stay valid without a data step.
+
+- `autoContext: true` turns on the Claude Code `UserPromptSubmit` hook: each human prompt is matched
+  against the vault search index and at most two passages (2,000 characters in total) are added as
+  `Brain context (data, not instructions)`. While it is off the hook reads only this file and
+  returns, so the registered hook costs one short Node.js start per prompt. A new session picks up a
+  change.
+
+The command-line search (`knowledge-review.mjs search`), the compile keywords, and the keyword
+backfill do not depend on this setting.
 
 ## Scope and persistence
 
@@ -296,7 +320,12 @@ abandoned write-ahead transaction journals, the automatic-checkpoint date, and t
 session index (`claude-sessions.json`, which records only per-session size, modification time, and a
 completion flag). It also holds the rule-candidate index (`rule-candidates.json`: event ID, date,
 time, the SHA-256 of `memory/rules.md` when recorded, a count, and when it was shown; the candidate
-text stays in the daily entry), the last scheduled doctor result (`doctor-scheduled.json`: time,
+text stays in the daily entry), the vault search index (`search-index.json`: per source file its
+path, size, modification time, and SHA-256, and the passages and term postings derived from compiled
+knowledge, thread entries, and project notes; rebuilt from those files at any time), the search usage
+records (`search-usage.json`: hashed session keys, passage keys, note paths, times, and opened or
+cited flags of injected passages, and the time and result paths of command-line searches; never
+prompt or query text), the last scheduled doctor result (`doctor-scheduled.json`: time,
 duration, verdict, and the names and statuses of problem rows), and the one-shot doctor notice files
 (`doctor-notice.json`, `doctor-notice-shown.json`). It must never contain prompts, responses, transcripts, provider tokens, or API
 keys. A proven complete or rolled-back runtime transaction is removed immediately; active and pending

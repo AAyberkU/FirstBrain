@@ -75,13 +75,14 @@ export const COMPILE_SYSTEM = `You are the isolated FirstBrain compiler. Return 
 +On the initial phase, either return final operations or request additional existing full context with exactly {"requestContext":["allowlisted-catalog-slug"]}. Never combine these forms.
 +On the final phase, return operations and never request more context. There is at most one context-request pass.
 +Return up to 16 allowlisted operations in this exact shape:
-+{"operations":[{"type":"upsert-knowledge","article":{"slug":"lowercase-hyphen-slug","title":"Title","body":"synthesized Markdown body","sourceDigests":["64-character source digest"],"tags":["portable-tag"]}},{"type":"retire-knowledge","slug":"existing-compiled-context-slug"}]}
++{"operations":[{"type":"upsert-knowledge","article":{"slug":"lowercase-hyphen-slug","title":"Title","body":"synthesized Markdown body","sourceDigests":["64-character source digest"],"tags":["portable-tag"],"keywords":["search term"]}},{"type":"retire-knowledge","slug":"existing-compiled-context-slug"}]}
 +Every upsert source digest must come from allowedSourceDigests. Update or retire an existing slug only when its full current content is in compiledContext. New slugs and titles must not conflict with catalog identity. Retirement has no sourceDigests field.
 +Before creating a slug, look in conceptCatalog for an article on the same subject (same product, project, feature, mechanic, device, or policy). If one exists, extend it by upserting its existing slug instead of opening a new one; request its full context first when it is not in compiledContext.
 +When a pending summary changes or supersedes a fact in an existing article, rewrite that article so it states only the current fact (a one-line history note is fine). Retire an article whose whole subject is obsolete or now covered by another article.
 +Record durable knowledge only. Leave out transient state such as commits ahead or behind, uncommitted, pushed, or pending status, test-run counts, commit-hash lists, and session narration; that belongs in threads.
 +Name slugs and titles after the stable identity of the subject, never after an ordinal or sequence position that can change (chapter, level, batch, or phase numbers). Avoid date suffixes unless the date is the identity.
 +The body must not start with the title heading or contain a "Source digests" section; the runtime adds both.
++keywords lists 6 to 16 short search terms (1 to 3 words each, no sentences) that a user might type to find the article: its names, synonyms, abbreviations, and main concepts, in English and in every other language of keywordLanguages (for example the Turkish words for them). When updating an existing article, keep its still-valid keywords from compiledContext and add new ones.
 +Person notes: for a real human listed under People in the pending summaries, you may also return {"type":"upsert-person","person":{"name":"Person Name","relation":"","involvement":"synthesized Markdown on what they are involved in","facts":[{"date":"YYYY-MM-DD","text":"one durable fact"}],"sourceDigests":["64-character source digest"]}}.
 +name is the person's name exactly as the user gave it, keeping non-ASCII letters, without / \\ : * ? " < > | # ^ [ ]. relation is non-empty only when a summary states the user's relation explicitly; never infer one. Facts are dated durable facts, including personal or health details the user shared.
 +personCatalog lists existing person note names; personContext holds the current generated profile of existing notes named in the summaries. For a name in personCatalog, upsert only when it is in personContext, and return the complete updated profile that keeps still-valid facts and adds new ones. Never create person notes for AI agents, subagents, teammates, models, bots, or IDs, and never merge people the summaries distinguish.
@@ -1061,6 +1062,23 @@ async function compileStateWrite(ctx, value) {
   }
 }
 
+// Languages of compiled-article keywords: English plus the configured reply language.
+export function keywordLanguages(config, runtime) {
+  const language = typeof runtime?.replyLanguageOf === 'function' ? runtime.replyLanguageOf(config) : 'English';
+  return [...new Set(['English', language])];
+}
+
+// Rebuilds the vault search index after compiled knowledge changed. Best effort: a failure or a
+// concurrent rebuild never fails the compile, and a later search rebuilds a stale index anyway.
+async function refreshSearchIndex(ctx) {
+  if (typeof ctx.runtime.rebuildSearchIndex !== 'function') return;
+  try {
+    await ctx.runtime.rebuildSearchIndex(ctx.root);
+  } catch {
+    // The index is derived state; searches detect and rebuild a stale or missing index.
+  }
+}
+
 async function invokeJson(ctx, kind, system, input, stage) {
   return parseStrictJsonText(await ctx.invoke(kind, system, input), stage);
 }
@@ -1122,6 +1140,7 @@ export async function maybeCompile(ctx, options = {}) {
       } : { ...result, batches: 1 };
       if (!result.remainingPending) break;
     }
+    if (combined.outcome === 'persisted') await refreshSearchIndex(ctx);
     return { ...combined, requiresAutomaticFinalize: !options.force };
   });
 }
@@ -1171,6 +1190,7 @@ async function compileBatch(ctx, target, today) {
       compiledContext: managedContext.preloaded,
       personCatalog: people.personCatalog,
       personContext: people.personContext,
+      keywordLanguages: keywordLanguages(ctx.config, ctx.runtime),
     };
     // A batch of only bulk thread-review entries makes no model call: it records them as processed.
     let parsed = summaryContext.pendingSummaries.length

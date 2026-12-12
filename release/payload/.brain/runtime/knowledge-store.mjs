@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { readJson, transactionalWriteFiles } from './lib/atomic-write.mjs';
-import { withFileLock } from './lib/file-lock.mjs';
+import { atomicWriteFile, readJson, transactionalWriteFiles } from './lib/atomic-write.mjs';
+import { acquireFileLock, withFileLock } from './lib/file-lock.mjs';
 import {
   LEGACY_PROCESSED_DAILY_SCHEMA,
   MARKER_KINDS,
@@ -11,7 +11,7 @@ import {
   PERSON_MARKERS,
   PROCESSED_DAILY_SCHEMA,
 } from './lib/identity.mjs';
-import { assertSafePersistentText, redactCredentials, validateKnowledge, validateKnowledgeOperation, validatePersonName } from './lib/validate.mjs';
+import { assertSafePersistentText, redactCredentials, validateKnowledge, validateKnowledgeKeywords, validateKnowledgeOperation, validatePersonName } from './lib/validate.mjs';
 
 const PROCESSED_DAILY_RELATIVE = path.join('memory', 'processed-daily.json');
 const EVENT_ID = /^[a-z0-9:._-]{1,256}$/u;
@@ -149,6 +149,8 @@ function articleMarkdown(article, date = new Date().toISOString().slice(0, 10)) 
     'type: compiled-knowledge',
     `source-digests: [${article.sourceDigests.map((digest) => JSON.stringify(digest)).join(', ')}]`,
     `tags: [${article.tags.map((tag) => JSON.stringify(tag)).join(', ')}]`,
+    // Optional sixth line; an article without keywords keeps the five-line frontmatter byte for byte.
+    ...(article.keywords?.length ? [`keywords: [${article.keywords.map((item) => JSON.stringify(item)).join(', ')}]`] : []),
     '---',
     '',
     `# ${article.title.replace(/\r?\n/g, ' ')}`,
@@ -190,7 +192,8 @@ export function inspectCompiledKnowledge(content, options = {}) {
   const closing = normalized.indexOf('\n---\n', 4);
   if (!normalized.startsWith('---\n') || closing < 0) throw new Error('Compiled knowledge frontmatter is malformed.');
   const frontmatter = normalized.slice(4, closing).split('\n');
-  if (frontmatter.length !== 5
+  if ((frontmatter.length !== 5 && frontmatter.length !== 6)
+    || (frontmatter.length === 6 && !frontmatter[5].startsWith('keywords: ['))
     || !frontmatter[1].startsWith('updated: ')
     || !/^\d{4}-\d{2}-\d{2}$/u.test(frontmatter[1].slice('updated: '.length))
     || frontmatter[2] !== 'type: compiled-knowledge'
@@ -209,11 +212,31 @@ export function inspectCompiledKnowledge(content, options = {}) {
     throw new Error('Compiled knowledge array metadata is malformed.', { cause: error });
   }
   validateKnowledge({ slug: 'metadata-check', title, body: 'metadata check', sourceDigests, tags }, safety);
+  let keywords = [];
+  if (frontmatter.length === 6) {
+    let parsed;
+    try {
+      parsed = JSON.parse(frontmatter[5].slice('keywords: '.length));
+    } catch (error) {
+      throw new Error('Compiled knowledge keyword metadata is malformed.', { cause: error });
+    }
+    try {
+      keywords = validateKnowledgeKeywords(parsed);
+    } catch (error) {
+      throw new Error('Compiled knowledge keyword metadata is malformed.', { cause: error });
+    }
+    // The runtime writes the line only for a non-empty, already normalized list.
+    if (keywords.length === 0 || frontmatter[5] !== `keywords: [${keywords.map((item) => JSON.stringify(item)).join(', ')}]`) {
+      throw new Error('Compiled knowledge keyword metadata is malformed.');
+    }
+  }
   const body = normalized.slice(closing + '\n---\n'.length);
   if (!body.startsWith(`\n# ${title.replace(/\r?\n/gu, ' ')}\n\n`)) throw new Error('Compiled knowledge heading is malformed.');
   const provenance = ['## Source digests', '', ...sourceDigests.map((item) => `- \`${item}\``), ''].join('\n');
   if (!body.endsWith(provenance)) throw new Error('Compiled knowledge provenance footer is malformed.');
-  return Object.freeze({ title, sourceDigests: Object.freeze([...sourceDigests]), tags: Object.freeze([...tags]) });
+  return Object.freeze({
+    title, sourceDigests: Object.freeze([...sourceDigests]), tags: Object.freeze([...tags]), keywords: Object.freeze([...keywords]),
+  });
 }
 
 // The article fields of a compiled note as an upsert would carry them: the body without the runtime
@@ -232,6 +255,7 @@ export function readCompiledKnowledgeArticle(content, options = {}) {
     body,
     sourceDigests: metadata.sourceDigests,
     tags: metadata.tags,
+    keywords: metadata.keywords,
     updated: normalized.slice(4, closing).split('\n')[1].slice('updated: '.length),
   });
 }
@@ -244,25 +268,28 @@ const SOURCE_DIGESTS_LINE = /^##[ \t]+source digests[ \t]*$/iu;
 function removeOneDuplicatedSection(lines, metadata) {
   const text = (index) => (lines[index] ?? '').replace(/\r$/u, '');
   const blank = (index) => text(index).trim() === '';
-  // inspectCompiledKnowledge guarantees five frontmatter lines, the closing `---` (index 6), a blank
-  // line, the runtime heading (index 8), and a blank line before the first body line (index 10). The
-  // content ends with a newline, so the runtime footer is the last digest-count + 3 split lines.
-  const first = /^#[ \t]+(.+?)[ \t]*$/u.exec(text(10));
+  // inspectCompiledKnowledge guarantees five frontmatter lines (six with keywords), the closing `---`
+  // (index 6, or 7), a blank line, the runtime heading (index 8), and a blank line before the first body
+  // line (index 10); `shift` moves each index by one when the keywords line is present. The content ends
+  // with a newline, so the runtime footer is the last digest-count + 3 split lines.
+  const shift = metadata.keywords?.length ? 1 : 0;
+  const bodyStart = 10 + shift;
+  const first = /^#[ \t]+(.+?)[ \t]*$/u.exec(text(bodyStart));
   if (first && normalizedTitle(first[1]) === normalizedTitle(metadata.title)) {
-    let next = 11;
+    let next = bodyStart + 1;
     while (next < lines.length && blank(next)) next += 1;
-    return { kind: 'titleHeadings', lines: [...lines.slice(0, 10), ...lines.slice(next)] };
+    return { kind: 'titleHeadings', lines: [...lines.slice(0, bodyStart), ...lines.slice(next)] };
   }
   const footer = lines.length - metadata.sourceDigests.length - 3;
-  if (footer < 12 || text(footer) !== '## Source digests' || !blank(footer - 1)) return undefined;
+  if (footer < bodyStart + 2 || text(footer) !== '## Source digests' || !blank(footer - 1)) return undefined;
   // A model-written section directly before the footer: its heading, then only digest items and blanks.
   let start = footer - 1;
   let digests = 0;
-  while (start > 10 && (blank(start) || DIGEST_ITEM.test(text(start)))) {
+  while (start > bodyStart && (blank(start) || DIGEST_ITEM.test(text(start)))) {
     if (!blank(start)) digests += 1;
     start -= 1;
   }
-  if (digests === 0 || start <= 10 || !SOURCE_DIGESTS_LINE.test(text(start))) return undefined;
+  if (digests === 0 || start <= bodyStart || !SOURCE_DIGESTS_LINE.test(text(start))) return undefined;
   // Keep exactly one blank line between the remaining body and the runtime footer.
   return { kind: 'sourceDigestSections', lines: [...lines.slice(0, start), ...lines.slice(blank(start - 1) ? footer : footer - 1)] };
 }
@@ -406,6 +433,13 @@ export async function persistKnowledgeReview(vaultRoot, inputs, options = {}) {
     allowedSourceDigests: undefined,
     personContext: undefined,
   });
+}
+
+// The `updated` date written for a slug: `options.articleDates` (slug -> YYYY-MM-DD, used by the keyword
+// backfill so a keyword-only change keeps the note's date), else `options.articleDate`, else today.
+function articleDateFor(options, slug) {
+  const date = options.articleDates instanceof Map ? options.articleDates.get(slug) : undefined;
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(date) ? date : options.articleDate;
 }
 
 async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries, options = {}) {
@@ -552,7 +586,12 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
             sourceDigests: [...new Set([...preserved, ...article.sourceDigests])],
           }, safety);
         }
-        const articleContent = generatedText(articleMarkdown(article, options.articleDate), safety);
+        // Keywords: an upsert without them (or a compile upsert with an empty list) keeps the note's
+        // current keywords; a review that lists them, even as [], writes exactly that list.
+        if (priorMetadata.keywords.length && (article.keywords === undefined || (!review && article.keywords.length === 0))) {
+          article = { ...article, keywords: priorMetadata.keywords };
+        }
+        const articleContent = generatedText(articleMarkdown(article, articleDateFor(options, slug)), safety);
         assertSafePersistentText(articleContent, `compiled article ${article.slug}`, safety);
         upsertedPaths.push(articleRelative);
         if (review && articleContent === existingArticle) {
@@ -566,7 +605,7 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
         if (review && options.existingContext.has(slug)) {
           throw new Error(`Existing compiled knowledge context precondition changed: ${articleRelative}`);
         }
-        const articleContent = generatedText(articleMarkdown(article, options.articleDate), safety);
+        const articleContent = generatedText(articleMarkdown(article, articleDateFor(options, slug)), safety);
         assertSafePersistentText(articleContent, `compiled article ${article.slug}`, safety);
         articleChanges.push({ path: articleRelative, content: articleContent, expectedAbsent: true });
         upsertedPaths.push(articleRelative);
@@ -960,4 +999,749 @@ export async function personCompileContext(vaultRoot, summaryText, limits = {}) 
     used += size;
   }
   return { personCatalog: catalog, personContext: context, preconditions };
+}
+
+// --- Vault search -----------------------------------------------------------------------------------
+//
+// Deterministic keyword search over compiled knowledge (`knowledge/concepts/*.md`), the thread entries of
+// `memory/threads.md`, and project notes (`projects/*.md`); no model and no embeddings. Notes are split
+// into heading-aware passages of about 900 characters. Text is case- and diacritic-folded (Turkish ı and
+// İ included), stopwords of English and Turkish are dropped, and every token is indexed under a light
+// English stem and a stem without common Turkish suffixes. Passages are ranked with BM25 plus boosts for
+// a match in the note title, tags, or keywords and in the passage heading. A query term without an
+// exact hit falls back to a prefix match and then, for terms of five or more characters, to an edit
+// distance of 1 (2 from eight characters). A result needs at least two distinct matched query terms
+// that are not common in the corpus, and each note contributes at most one passage. The prebuilt index
+// lives in `.brain/runtime/state/search-index.json` (Git-ignored, rebuildable) and records the size,
+// modification time, and SHA-256 of every source file, so a stale index is detected per file.
+
+export const SEARCH_INDEX_FILE = path.join('.brain', 'runtime', 'state', 'search-index.json');
+export const SEARCH_ENGINE = 'firstbrain-search/1';
+const SEARCH_INDEX_LOCK = 'search-index';
+export const SEARCH_LIMITS = Object.freeze({
+  passageCharacters: 900,
+  passageMaximumCharacters: 1_400,
+  queryCharacters: 4_000,
+  queryTerms: 24,
+  minimumSharedTerms: 2,
+  // A term found in more than this share of passages still scores but does not count as shared.
+  commonTermShare: 0.12,
+  minimumScore: 6,
+  excerptCharacters: 320,
+  // Score multipliers (times the term's IDF) for a match in the note title, tags, or keywords and in
+  // the passage heading.
+  metaBoost: 1.5,
+  headingBoost: 0.8,
+  requireLabelMatch: false,
+});
+const BM25_K1 = 1.2;
+const BM25_B = 0.75;
+const MATCH_WEIGHT = Object.freeze({ exact: 1, turkish: 0.9, prefix: 0.7, typo: 0.6 });
+
+const SEARCH_STOPWORDS = new Set(`
+a about above after again against all also am an and any are aren as at be because been before being below
+between both but by can cannot could did didn do does doesn doing don down during each else etc even ever
+every few for from further get gets got had hadn has hasn have haven having he her here hers herself him
+himself his how however i if in into is isn it its itself just let lets like ll me might more most must my
+myself no nor not now of off on once only or other ought our ours ourselves out over own per please re
+really same shall she should shouldn so some still such than that the their theirs them themselves then
+there these they this those through thus to too under until up upon us very via was wasn we well were
+weren what when where whether which while who whom whose why will with within without won would wouldn yes
+yet you your yours yourself yourselves ok okay okey thanks thank hi hello hey sure want need make made
+know think see look tell show give take use using used new one two explain describe help btw
+acaba ama ancak artik aslinda ayni az bana bazen bazi belki ben beni benim beri bile bir biraz birkac biz
+bize bizi bizim boyle bu buna bunda bundan bunlar bunlari bunu bunun burada butun cok cunku da daha de
+degil demek diye dolayi en fakat falan filan gibi gore hala hangi hangisi hani hayir hem hemen hep hepsi
+her herhangi hic icin ile ilgili ise iste kadar kendi kez ki kim kimse mi mu musun misin miyiz miydi mudur
+midir nasil nasildi ne neden nedir neler nerede nereye neydi nicin niye o olan olarak oldu olsun olur on
+ona onda onlar onlari onu onun orada oysa peki sadece sana sanki sen seni senin siz size sizi sizin soyle
+su suna sunu sunun tamam tamamdir tekrar tum ve veya ya yani yine yok zaten lutfen tesekkurler tesekkur
+sagol sagolun evet olabilir lazim gerek gerekiyor var yap yapalim yapar yapmak yapiyor yaptik yaptim yapti
+yaptin et etmek ettik edelim bak bakalim bakar goster ver istiyorum isterim ister simdi sonra once
+kac nedenle icinde uzerinde arasinda sey seyi seye seyler bi bisey bisi biseyler bisiler selam merhaba naber
+dimi vs kisaca hatirliyorum hatirlarsan hatirlatsana unuttum sorcam soler soyler misin musun sence baksana
+anlat anlatsana anlatir anlatirmisin yazar yazsana yine gene burda orda nasi tam son yeni hangisiydi
+hangisini kimdi nerdeydi neresiydi nasildi nedendi
+`.trim().split(/\s+/u));
+
+// A stopword, also when letters are doubled for emphasis (selamm, tamaam).
+function isSearchStopword(word) {
+  return SEARCH_STOPWORDS.has(word) || SEARCH_STOPWORDS.has(word.replace(/([a-z])\1+/gu, '$1'));
+}
+
+const TURKISH_SUFFIXES = Object.freeze([
+  'larindan', 'lerinden', 'larinda', 'lerinde', 'larina', 'lerine', 'larini', 'lerini', 'larin', 'lerin',
+  'lari', 'leri', 'lar', 'ler', 'daki', 'deki', 'taki', 'teki', 'ndan', 'nden', 'dan', 'den', 'tan', 'ten',
+  'nda', 'nde', 'imiz', 'umuz', 'iniz', 'unuz', 'miz', 'muz', 'niz', 'nuz', 'ligi', 'lugu', 'lik', 'luk',
+  'masi', 'mesi', 'mak', 'mek', 'abilir', 'ebilir', 'iyorum', 'uyorum', 'iyoruz', 'uyoruz', 'iyor', 'uyor',
+  'yor', 'iyo', 'uyo', 'acak', 'ecek', 'mis', 'mus', 'dik', 'duk', 'tik',
+  'tuk', 'nin', 'nun', 'yla', 'yle', 'da', 'de', 'ta', 'te', 'in', 'un', 'la', 'le', 'ya', 'ye', 'yi', 'yu',
+  'ni', 'nu', 'si', 'su', 'di', 'du', 'ti', 'tu', 'im', 'um', 'i', 'u', 'a', 'e',
+]);
+const FOLDED_LETTERS = Object.freeze({ 'ı': 'i', 'ø': 'o', 'æ': 'ae', 'ß': 'ss', 'đ': 'd', 'ł': 'l' });
+
+// Case and diacritic folding: lower case (İ and I become i), combining marks removed (ç ğ ö ş ü â become
+// c g o s u a), and dotless ı becomes i.
+export function foldSearchText(value) {
+  return String(value).toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '')
+    .replace(/[ıøæßđł]/gu, (character) => FOLDED_LETTERS[character]);
+}
+
+function searchWords(folded) {
+  return folded.match(/[a-z0-9]+/gu)?.filter((word) => word.length >= 2 && word.length <= 40) ?? [];
+}
+
+function dropDoubledConsonant(stem) {
+  return /([b-df-hj-np-tv-z])\1$/u.test(stem) && !/(?:ll|ss|zz)$/u.test(stem) && stem.length > 3 ? stem.slice(0, -1) : stem;
+}
+
+const ENGLISH_SUFFIXES = Object.freeze([
+  ['ational', 4], ['ations', 4], ['ation', 4], ['ments', 3], ['ment', 3], ['ness', 3], ['ingly', 3, true],
+  ['ings', 3, true], ['ing', 3, true], ['edly', 3, true], ['ed', 3, true], ['ers', 4], ['er', 4], ['ly', 4],
+]);
+
+// A light English stemmer: one plural or verb ending and one derivational suffix, then a final e.
+export function englishSearchStem(word) {
+  if (word.length < 5 || /^[0-9]/u.test(word)) return word;
+  let stem = word;
+  if (stem.endsWith('sses')) stem = stem.slice(0, -2);
+  else if (stem.endsWith('ies') && stem.length > 5) stem = `${stem.slice(0, -3)}y`;
+  else if (/(?:xes|ches|shes|zes)$/u.test(stem)) stem = stem.slice(0, -2);
+  else if (stem.endsWith('s') && !/(?:ss|us|is)$/u.test(stem)) stem = stem.slice(0, -1);
+  for (const [suffix, minimum, doubled] of ENGLISH_SUFFIXES) {
+    if (stem.endsWith(suffix) && stem.length - suffix.length >= minimum) {
+      stem = stem.slice(0, -suffix.length);
+      if (doubled) stem = dropDoubledConsonant(stem);
+      break;
+    }
+  }
+  if (stem.length > 4 && stem.endsWith('e')) stem = stem.slice(0, -1);
+  return stem;
+}
+
+// Strips common Turkish case, plural, possessive, and verb suffixes (on folded text), up to three
+// times, keeping a stem of at least three letters (four for one-letter suffixes).
+export function turkishSearchStem(word) {
+  if (word.length < 5 || /^[0-9]/u.test(word)) return word;
+  let stem = word;
+  for (let round = 0; round < 3; round += 1) {
+    const suffix = TURKISH_SUFFIXES.find((item) => stem.endsWith(item) && stem.length - item.length >= (item.length === 1 ? 4 : 3));
+    if (!suffix) break;
+    stem = stem.slice(0, -suffix.length);
+  }
+  return stem;
+}
+
+// Index forms of one folded word: its English stem and the English stem of its Turkish stem.
+function wordForms(word) {
+  const english = englishSearchStem(word);
+  const turkish = englishSearchStem(turkishSearchStem(word));
+  return english === turkish ? [english] : [english, turkish];
+}
+
+function sha256Text(value) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function frontmatterOf(text) {
+  const normalized = text.replace(/^﻿/u, '').replaceAll('\r\n', '\n');
+  if (!normalized.startsWith('---\n')) return { fields: {}, body: normalized };
+  const closing = normalized.indexOf('\n---', 4);
+  if (closing < 0) return { fields: {}, body: normalized };
+  const fields = {};
+  for (const line of normalized.slice(4, closing).split('\n')) {
+    const match = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/u.exec(line);
+    if (match) fields[match[1].toLowerCase()] = match[2].trim();
+  }
+  const after = normalized.indexOf('\n', closing + 4);
+  return { fields, body: after < 0 ? '' : normalized.slice(after + 1) };
+}
+
+function frontmatterString(value) {
+  if (!value) return '';
+  try {
+    const parsed = JSON.parse(value);
+    if (typeof parsed === 'string') return parsed;
+  } catch { /* a plain YAML scalar */ }
+  return value.replace(/^['"]|['"]$/gu, '');
+}
+
+function frontmatterList(value) {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.filter((item) => typeof item === 'string');
+  } catch { /* a plain YAML flow list */ }
+  const inner = /^\[(.*)\]$/u.exec(value)?.[1] ?? value;
+  return inner.split(',').map((item) => item.trim().replace(/^['"]|['"]$/gu, '')).filter(Boolean);
+}
+
+function collapse(text) {
+  return text.replace(/\s+/gu, ' ').trim();
+}
+
+// Heading-aware passages: blocks (paragraphs, lists) are grouped under their nearest heading up to about
+// `passageCharacters`; a block longer than `passageMaximumCharacters` is cut at sentence or word ends.
+function splitIntoPassages(body, limits = SEARCH_LIMITS) {
+  const passages = [];
+  let heading = '';
+  let blocks = [];
+  let size = 0;
+  const flush = () => {
+    const text = collapse(blocks.join('\n'));
+    if (text) passages.push({ heading, text });
+    blocks = [];
+    size = 0;
+  };
+  const addBlock = (block) => {
+    const text = block.trim();
+    if (!text) return;
+    if (text.length > limits.passageMaximumCharacters) {
+      flush();
+      let rest = collapse(text);
+      while (rest.length > limits.passageMaximumCharacters) {
+        const window = rest.slice(0, limits.passageCharacters + 200);
+        let cut = Math.max(window.lastIndexOf('. ', limits.passageCharacters), window.lastIndexOf('; ', limits.passageCharacters));
+        if (cut < limits.passageCharacters / 2) cut = window.lastIndexOf(' ', limits.passageCharacters);
+        if (cut < limits.passageCharacters / 2) cut = limits.passageCharacters;
+        passages.push({ heading, text: rest.slice(0, cut + 1).trim() });
+        rest = rest.slice(cut + 1).trim();
+      }
+      if (rest) passages.push({ heading, text: rest });
+      return;
+    }
+    if (size && size + text.length > limits.passageCharacters) flush();
+    blocks.push(text);
+    size += text.length + 1;
+  };
+  let block = [];
+  let fenced = false;
+  for (const line of body.split('\n')) {
+    if (/^\s*(?:```|~~~)/u.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    const match = !fenced && /^(#{1,6})[ \t]+(.+?)[ \t#]*$/u.exec(line);
+    if (match) {
+      addBlock(block.join('\n'));
+      block = [];
+      flush();
+      heading = collapse(match[2]);
+      continue;
+    }
+    if (!fenced && !line.trim()) {
+      addBlock(block.join('\n'));
+      block = [];
+      continue;
+    }
+    block.push(line);
+  }
+  addBlock(block.join('\n'));
+  flush();
+  return passages;
+}
+
+function markdownNote(relative, text, kind) {
+  const { fields, body } = frontmatterOf(text);
+  let content = body;
+  // The runtime provenance footer of a compiled note carries no searchable text.
+  const footer = content.search(/^##[ \t]+source digests[ \t]*$/imu);
+  if (footer >= 0 && fields.type === 'compiled-knowledge') content = content.slice(0, footer);
+  const title = frontmatterString(fields.title) || /^#[ \t]+(.+)$/mu.exec(content)?.[1]?.trim() || path.posix.basename(relative, '.md');
+  content = content.replace(/^\s*#[ \t]+[^\n]*\n/u, '');
+  return {
+    notes: [{ key: relative, path: relative, kind, title, tags: frontmatterList(fields.tags), keywords: frontmatterList(fields.keywords) }],
+    passages: splitIntoPassages(content).map((passage) => ({ note: 0, ...passage })),
+  };
+}
+
+const THREAD_ENTRY = /^- `([a-z0-9]+(?:[._-][a-z0-9]+)*)` — (.+)$/u;
+
+// Every thread entry of memory/threads.md is its own note (key `memory/threads.md#<id>`) with one passage.
+function threadNotes(relative, text) {
+  const notes = [];
+  const passages = [];
+  for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
+    const match = THREAD_ENTRY.exec(line);
+    if (!match) continue;
+    notes.push({ key: `${relative}#${match[1]}`, path: relative, kind: 'thread', title: match[1], tags: [], keywords: [] });
+    passages.push({ note: notes.length - 1, heading: match[1], text: collapse(match[2]) });
+  }
+  return { notes, passages };
+}
+
+async function searchSourceFile(root, relative) {
+  let info;
+  try {
+    info = await lstat(path.join(root, ...relative.split('/')));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (!info.isFile()) return undefined;
+  return { path: relative, size: info.size, mtimeMs: Math.trunc(info.mtimeMs) };
+}
+
+const PROJECT_FILE = /^[^_.].*\.md$/u;
+
+// The current source files ({ path, size, mtimeMs }), sorted by path. Only regular files are read;
+// links and other reparse points are skipped.
+export async function listSearchSources(vaultRoot) {
+  const root = path.resolve(vaultRoot);
+  const relatives = [];
+  for (const [folder, pattern] of [['knowledge/concepts', CONCEPT_FILE], ['projects', PROJECT_FILE]]) {
+    try {
+      for (const entry of await readdir(path.join(root, ...folder.split('/')), { withFileTypes: true })) {
+        if (entry.isFile() && pattern.test(entry.name)) relatives.push(`${folder}/${entry.name}`);
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  relatives.push('memory/threads.md');
+  const files = (await Promise.all(relatives.map((relative) => searchSourceFile(root, relative)))).filter(Boolean);
+  return files.sort((left, right) => compareText(left.path, right.path));
+}
+
+function parseSearchSource(relative, text) {
+  if (relative === 'memory/threads.md') return threadNotes(relative, text);
+  return markdownNote(relative, text, relative.startsWith('projects/') ? 'project' : 'knowledge');
+}
+
+function addForms(map, words, target) {
+  for (const word of words) {
+    if (isSearchStopword(word)) continue;
+    for (const form of wordForms(word)) {
+      let set = map.get(form);
+      if (!set) map.set(form, (set = new Set()));
+      set.add(target);
+    }
+  }
+}
+
+function separatedWords(value) {
+  return value.replace(/[-_./]+/gu, ' ');
+}
+
+// Builds the index from the vault's current sources. It only reads the vault.
+export async function buildSearchIndex(vaultRoot, options = {}) {
+  const root = path.resolve(vaultRoot);
+  const clock = options.clock ?? (() => new Date());
+  const sources = await listSearchSources(root);
+  const files = [];
+  const notes = [];
+  const passages = [];
+  const body = new Map();
+  const headings = new Map();
+  const meta = new Map();
+  let totalLength = 0;
+  for (const source of sources) {
+    let text;
+    try {
+      text = await readFile(path.join(root, ...source.path.split('/')), 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue;
+      throw error;
+    }
+    const fileIndex = files.length;
+    files.push([source.path, source.size, source.mtimeMs, sha256Text(text)]);
+    const parsed = parseSearchSource(source.path, text);
+    const noteBase = notes.length;
+    for (const note of parsed.notes) {
+      const noteIndex = notes.length;
+      notes.push([note.key, fileIndex, note.kind, note.title]);
+      const fields = [note.title, separatedWords(note.title), ...note.tags.map(separatedWords), ...note.keywords];
+      addForms(meta, searchWords(foldSearchText(fields.join(' '))), noteIndex);
+    }
+    for (const passage of parsed.passages) {
+      const passageIndex = passages.length;
+      const words = searchWords(foldSearchText(passage.text)).filter((word) => !isSearchStopword(word));
+      const counts = new Map();
+      for (const word of words) {
+        for (const form of wordForms(word)) counts.set(form, (counts.get(form) ?? 0) + 1);
+      }
+      for (const [form, count] of counts) {
+        let list = body.get(form);
+        if (!list) body.set(form, (list = []));
+        list.push(passageIndex, count);
+      }
+      addForms(headings, searchWords(foldSearchText(separatedWords(passage.heading))), passageIndex);
+      passages.push([noteBase + passage.note, passage.heading, passage.text, words.length]);
+      totalLength += words.length;
+    }
+  }
+  const asObject = (map, values) => {
+    const result = {};
+    for (const key of [...map.keys()].sort()) result[key] = values(map.get(key));
+    return result;
+  };
+  return {
+    schemaVersion: 1,
+    engine: SEARCH_ENGINE,
+    builtAt: clock().toISOString(),
+    files,
+    notes,
+    passages,
+    averageLength: passages.length ? totalLength / passages.length : 0,
+    body: asObject(body, (list) => list),
+    headings: asObject(headings, (set) => [...set].sort((left, right) => left - right)),
+    meta: asObject(meta, (set) => [...set].sort((left, right) => left - right)),
+  };
+}
+
+function validSearchIndex(value) {
+  return Boolean(value && typeof value === 'object' && value.schemaVersion === 1 && value.engine === SEARCH_ENGINE
+    && Array.isArray(value.files) && Array.isArray(value.notes) && Array.isArray(value.passages)
+    && value.body && typeof value.body === 'object' && value.headings && typeof value.headings === 'object'
+    && value.meta && typeof value.meta === 'object' && typeof value.averageLength === 'number');
+}
+
+// The stored index, or undefined when it is missing, unreadable, or built by another engine version.
+export async function readSearchIndex(vaultRoot) {
+  try {
+    const value = JSON.parse(await readFile(path.join(path.resolve(vaultRoot), SEARCH_INDEX_FILE), 'utf8'));
+    return validSearchIndex(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Compares the index with the current sources: files whose size or modification time changed are
+// hashed, and only a different SHA-256, a new file, or a removed file makes the index stale.
+// Returns { fresh, changed, added, removed } (vault-relative paths).
+export async function searchIndexFreshness(vaultRoot, index) {
+  const root = path.resolve(vaultRoot);
+  const current = new Map((await listSearchSources(root)).map((item) => [item.path, item]));
+  const changed = [];
+  const removed = [];
+  for (const [relative, size, mtimeMs, sha256] of index.files) {
+    const now = current.get(relative);
+    current.delete(relative);
+    if (!now) {
+      removed.push(relative);
+      continue;
+    }
+    if (now.size === size && now.mtimeMs === mtimeMs) continue;
+    let text;
+    try {
+      text = await readFile(path.join(root, ...relative.split('/')), 'utf8');
+    } catch {
+      removed.push(relative);
+      continue;
+    }
+    if (sha256Text(text) !== sha256) changed.push(relative);
+  }
+  const added = [...current.keys()];
+  return { fresh: changed.length === 0 && removed.length === 0 && added.length === 0, changed, added, removed };
+}
+
+// Builds and stores the index under the `search-index` lock; while another rebuild holds the lock this
+// one returns { busy: true } without waiting (unless options.lockTimeoutMs allows a wait).
+export async function rebuildSearchIndex(vaultRoot, options = {}) {
+  const root = path.resolve(vaultRoot);
+  let lock;
+  try {
+    lock = await acquireFileLock(root, SEARCH_INDEX_LOCK, { timeoutMs: options.lockTimeoutMs ?? 0 });
+  } catch (error) {
+    if (/^Timed out waiting for lock/u.test(String(error?.message))) return { busy: true };
+    throw error;
+  }
+  try {
+    const started = Date.now();
+    const index = await buildSearchIndex(root, options);
+    await atomicWriteFile(path.join(root, SEARCH_INDEX_FILE), JSON.stringify(index));
+    return { busy: false, index, files: index.files.length, notes: index.notes.length, passages: index.passages.length, milliseconds: Date.now() - started };
+  } finally {
+    await lock.release();
+  }
+}
+
+// Meaningful query terms of a text: folded words that are neither stopwords nor one- or two-digit
+// numbers, without repeats, at most `queryTerms` of them; text after `queryCharacters` is ignored.
+export function searchQueryTerms(text, limits = SEARCH_LIMITS) {
+  const words = searchWords(foldSearchText(String(text).slice(0, limits.queryCharacters)));
+  const terms = [];
+  for (const word of words) {
+    if (terms.length >= limits.queryTerms) break;
+    if (isSearchStopword(word) || terms.includes(word)) continue;
+    if (/^[0-9]+$/u.test(word) && word.length < 3) continue;
+    terms.push(word);
+  }
+  return terms;
+}
+
+// Optimal string alignment distance, or limit + 1 as soon as it must exceed `limit`.
+function editDistanceWithin(left, right, limit) {
+  if (Math.abs(left.length - right.length) > limit) return limit + 1;
+  let before = null;
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    const current = [i];
+    let best = i;
+    for (let j = 1; j <= right.length; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      let value = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      if (before && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) value = Math.min(value, before[j - 2] + 1);
+      current.push(value);
+      if (value < best) best = value;
+    }
+    if (best > limit) return limit + 1;
+    before = previous;
+    previous = current;
+  }
+  return previous[right.length];
+}
+
+// The vocabulary terms a query word matches: its exact forms, else vocabulary prefixes of it (or
+// short extensions of it), else near spellings (words of five or more characters only).
+function matchQueryTerm(word, vocabulary, vocabularyList) {
+  const english = englishSearchStem(word);
+  const turkish = englishSearchStem(turkishSearchStem(word));
+  const exact = [];
+  for (const [form, weight] of [[english, MATCH_WEIGHT.exact], [word, MATCH_WEIGHT.exact], [turkish, MATCH_WEIGHT.turkish]]) {
+    if (vocabulary.has(form) && !exact.some((item) => item.term === form)) exact.push({ term: form, weight });
+  }
+  if (exact.length) return exact;
+  if (/^[0-9]+$/u.test(word)) return [];
+  const forms = [...new Set([word, english, turkish])];
+  const prefix = [];
+  for (const term of vocabularyList) {
+    if (term.length < 4) continue;
+    // A vocabulary term that starts the word (an English root with Turkish suffixes such as
+    // "mergelenen"), or a short extension of a word of five or more letters ("harbor" of "harborview").
+    if (forms.some((form) => (form.startsWith(term) && term.length * 5 >= form.length * 2)
+      || (form.length >= 5 && term.startsWith(form) && term.length - form.length <= (form.length >= 6 ? 6 : 4)))) {
+      prefix.push({ term, weight: MATCH_WEIGHT.prefix });
+      if (prefix.length >= 8) break;
+    }
+  }
+  if (prefix.length) return prefix;
+  if (word.length < 5) return [];
+  const limit = word.length >= 8 ? 2 : 1;
+  const typo = [];
+  for (const term of vocabularyList) {
+    if (Math.abs(term.length - english.length) > limit || term[0] !== english[0]) continue;
+    const distance = editDistanceWithin(english, term, limit);
+    if (distance <= limit) typo.push({ term, weight: MATCH_WEIGHT.typo * (distance === 1 ? 1 : 0.85), distance });
+  }
+  return typo.sort((left, right) => left.distance - right.distance).slice(0, 5);
+}
+
+function searchExcerpt(text, needles, limit) {
+  if (text.length <= limit) return text;
+  const folded = foldSearchText(text);
+  let at = -1;
+  for (const needle of needles) {
+    const match = new RegExp(`(?:^|[^a-z0-9])${needle.replace(/[^a-z0-9]/gu, '')}`, 'u').exec(folded);
+    if (match && (at < 0 || match.index < at)) at = match.index;
+  }
+  let start = 0;
+  if (at > limit / 3) {
+    const sentence = Math.max(text.lastIndexOf('. ', at), text.lastIndexOf('; ', at));
+    start = sentence >= 0 && at - sentence < limit / 2 ? sentence + 2 : Math.max(0, text.lastIndexOf(' ', at - Math.floor(limit / 4)) + 1);
+  }
+  let end = Math.min(text.length, start + limit);
+  if (end < text.length) {
+    const space = text.lastIndexOf(' ', end - 1);
+    if (space > start + limit / 2) end = space;
+  }
+  return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
+}
+
+// Stable identity of one passage, used to avoid showing the same passage twice in a session.
+function passageKeyOf(index, passage) {
+  const [note, heading, text] = index.passages[passage];
+  return sha256Text(`${index.notes[note][0]}\u0000${heading}\u0000${text}`).slice(0, 16);
+}
+
+// Ranks the passages of `index` for `query`. Options: limit (default 3), skipPaths (source paths whose
+// passages are left out, for example files changed since the index was built), skipPassages (passage
+// keys already shown), excerptCharacters, and limits. Returns { terms, results }; each result is
+// { key, path, kind, title, heading, excerpt, text, score, matched, passageKey }.
+export function searchIndexQuery(index, query, options = {}) {
+  const limits = { ...SEARCH_LIMITS, ...(options.limits ?? {}) };
+  const terms = searchQueryTerms(query, limits);
+  const passageCount = index.passages.length;
+  if (terms.length < limits.minimumSharedTerms || passageCount === 0) return { terms, results: [] };
+  const vocabulary = new Set([...Object.keys(index.body), ...Object.keys(index.meta), ...Object.keys(index.headings)]);
+  const vocabularyList = [...vocabulary];
+  const documentFrequency = (term) => (index.body[term]?.length ?? 0) / 2;
+  const idf = (term) => {
+    const frequency = Math.max(documentFrequency(term), 1);
+    return Math.log(1 + (passageCount - frequency + 0.5) / (frequency + 0.5));
+  };
+  const skipPaths = new Set(options.skipPaths ?? []);
+  const skipFiles = new Set(index.files.map((file, at) => (skipPaths.has(file[0]) ? at : -1)).filter((at) => at >= 0));
+  // Per passage: the best body (first half) and heading (second half) contribution of each query
+  // term; per note: the best title, tag, or keyword contribution of each query term.
+  const passageScores = new Map();
+  const noteMeta = new Map();
+  const scoresOf = (map, key, size) => {
+    let value = map.get(key);
+    if (!value) map.set(key, (value = new Float64Array(size)));
+    return value;
+  };
+  const width = terms.length;
+  const common = new Array(width).fill(true);
+  // Query words that resolve to the same vocabulary term (inflections of one root, such as "payment"
+  // and "payments" or Turkish "ödeme" and "ödemeleri") count once, through the first of them.
+  const claimed = new Set();
+  terms.forEach((word, termIndex) => {
+    const matches = matchQueryTerm(word, vocabulary, vocabularyList).filter(({ term }) => !claimed.has(term));
+    for (const { term } of matches) claimed.add(term);
+    for (const { term, weight } of matches) {
+      if (documentFrequency(term) / passageCount <= limits.commonTermShare) common[termIndex] = false;
+      const termIdf = idf(term) * weight;
+      const postings = index.body[term] ?? [];
+      for (let at = 0; at < postings.length; at += 2) {
+        const passage = postings[at];
+        const frequency = postings[at + 1];
+        const length = index.passages[passage][3];
+        const value = termIdf * (frequency * (BM25_K1 + 1)) / (frequency + BM25_K1 * (1 - BM25_B + BM25_B * length / (index.averageLength || 1)));
+        const scores = scoresOf(passageScores, passage, width * 2);
+        if (value > scores[termIndex]) scores[termIndex] = value;
+      }
+      for (const passage of index.headings[term] ?? []) {
+        const scores = scoresOf(passageScores, passage, width * 2);
+        if (termIdf * limits.headingBoost > scores[width + termIndex]) scores[width + termIndex] = termIdf * limits.headingBoost;
+      }
+      for (const note of index.meta[term] ?? []) {
+        const scores = scoresOf(noteMeta, note, width);
+        if (termIdf * limits.metaBoost > scores[termIndex]) scores[termIndex] = termIdf * limits.metaBoost;
+      }
+    }
+  });
+  // A note matched only through its title, tags, or keywords is represented by its first passage.
+  if (noteMeta.size) {
+    const represented = new Set([...passageScores.keys()].map((passage) => index.passages[passage][0]));
+    for (let passage = 0; passage < passageCount; passage += 1) {
+      const note = index.passages[passage][0];
+      if (noteMeta.has(note) && !represented.has(note)) {
+        represented.add(note);
+        scoresOf(passageScores, passage, width * 2);
+      }
+    }
+  }
+  const shown = new Set(options.skipPassages ?? []);
+  const bestByNote = new Map();
+  for (const [passage, scores] of passageScores) {
+    const note = index.passages[passage][0];
+    if (skipFiles.has(index.notes[note][1])) continue;
+    const meta = noteMeta.get(note);
+    let score = 0;
+    let shared = 0;
+    let labelled = false;
+    const matched = [];
+    for (let termIndex = 0; termIndex < width; termIndex += 1) {
+      const label = scores[width + termIndex] + (meta ? meta[termIndex] : 0);
+      const value = scores[termIndex] + label;
+      if (value <= 0) continue;
+      score += value;
+      matched.push(terms[termIndex]);
+      if (!common[termIndex]) shared += 1;
+      if (label > 0 && !common[termIndex]) labelled = true;
+    }
+    if (shared < limits.minimumSharedTerms || score < limits.minimumScore) continue;
+    // Optionally a result must also match its note's title, tags, or keywords or its passage heading.
+    if (limits.requireLabelMatch && !labelled) continue;
+    const previous = bestByNote.get(note);
+    if (previous && score <= previous.score) continue;
+    const passageKey = passageKeyOf(index, passage);
+    if (shown.has(passageKey)) continue;
+    bestByNote.set(note, { passage, score, matched, passageKey });
+  }
+  const excerptCharacters = options.excerptCharacters ?? limits.excerptCharacters;
+  const results = [...bestByNote.entries()]
+    .sort((left, right) => right[1].score - left[1].score || left[1].passage - right[1].passage)
+    .slice(0, options.limit ?? 3)
+    .map(([note, item]) => {
+      const [key, fileIndex, kind, title] = index.notes[note];
+      const [, heading, text] = index.passages[item.passage];
+      const needles = item.matched.flatMap((word) => [word, englishSearchStem(word), englishSearchStem(turkishSearchStem(word))]);
+      return {
+        key, path: index.files[fileIndex][0], kind, title, heading, excerpt: searchExcerpt(text, needles, excerptCharacters), text,
+        score: Math.round(item.score * 100) / 100, matched: item.matched, passageKey: item.passageKey,
+      };
+    });
+  return { terms, results };
+}
+
+// Searches the vault. options.rebuild: 'auto' (default: a missing or stale index is rebuilt and stored
+// first), 'never' (the stored index is searched and the passages of changed or removed files are left
+// out; a missing index finds nothing), or 'always'. Other options go to searchIndexQuery. Returns
+// { terms, results, index: { builtAt, stale, rebuilt, passages } }.
+export async function searchVault(vaultRoot, query, options = {}) {
+  const root = path.resolve(vaultRoot);
+  const mode = options.rebuild ?? 'auto';
+  let index = mode === 'always' ? undefined : await readSearchIndex(root);
+  let rebuilt = false;
+  let skipPaths = [];
+  let stale = index === undefined;
+  if (index) {
+    const freshness = await searchIndexFreshness(root, index);
+    stale = !freshness.fresh;
+    if (stale && mode === 'auto') index = undefined;
+    else skipPaths = [...freshness.changed, ...freshness.removed];
+  }
+  if (!index && mode !== 'never') {
+    const result = await rebuildSearchIndex(root, options);
+    index = result.index ?? await buildSearchIndex(root, options);
+    rebuilt = true;
+    stale = false;
+  }
+  if (!index) return { terms: searchQueryTerms(query), results: [], index: { builtAt: null, stale: true, rebuilt: false, passages: 0 } };
+  const found = searchIndexQuery(index, query, { ...options, skipPaths });
+  return { ...found, index: { builtAt: index.builtAt, stale, rebuilt, passages: index.passages.length } };
+}
+
+// Search usage (`.brain/runtime/state/search-usage.json`, Git-ignored): which passages a session was
+// shown, one record per injected passage, and one per command-line search. It holds note paths,
+// passage keys, hashed session keys, counts, and times; never prompt or query text.
+export const SEARCH_USAGE_FILE = path.join('.brain', 'runtime', 'state', 'search-usage.json');
+export const SEARCH_USAGE_LIMITS = Object.freeze({ sessions: 200, shownPerSession: 64, injections: 2_000, searches: 1_000 });
+
+function emptySearchUsage() {
+  return { schemaVersion: 1, sessions: {}, injections: [], searches: [] };
+}
+
+function normalizedSearchUsage(value) {
+  if (!value || typeof value !== 'object' || value.schemaVersion !== 1) return emptySearchUsage();
+  const sessions = value.sessions && typeof value.sessions === 'object' && !Array.isArray(value.sessions) ? value.sessions : {};
+  return {
+    schemaVersion: 1,
+    sessions,
+    injections: Array.isArray(value.injections) ? value.injections.filter((item) => item && typeof item === 'object') : [],
+    searches: Array.isArray(value.searches) ? value.searches.filter((item) => item && typeof item === 'object') : [],
+  };
+}
+
+export async function readSearchUsage(vaultRoot) {
+  try {
+    return normalizedSearchUsage(JSON.parse(await readFile(path.join(path.resolve(vaultRoot), SEARCH_USAGE_FILE), 'utf8')));
+  } catch {
+    return emptySearchUsage();
+  }
+}
+
+// Applies `mutate(usage)` under the `search-usage` lock and stores the bounded result. A busy lock
+// throws after options.timeoutMs (default 500 ms), so callers on a hot path can skip recording.
+export async function updateSearchUsage(vaultRoot, mutate, options = {}) {
+  const root = path.resolve(vaultRoot);
+  return withFileLock(root, 'search-usage', async () => {
+    const usage = await readSearchUsage(root);
+    const result = await mutate(usage);
+    const sessions = Object.entries(usage.sessions)
+      .filter(([, item]) => item && typeof item === 'object')
+      .sort((left, right) => compareText(String(right[1].updatedAt ?? ''), String(left[1].updatedAt ?? '')))
+      .slice(0, SEARCH_USAGE_LIMITS.sessions)
+      .map(([key, item]) => [key, { ...item, shown: (Array.isArray(item.shown) ? item.shown : []).slice(-SEARCH_USAGE_LIMITS.shownPerSession) }]);
+    const next = {
+      schemaVersion: 1,
+      sessions: Object.fromEntries(sessions),
+      injections: usage.injections.slice(-SEARCH_USAGE_LIMITS.injections),
+      searches: usage.searches.slice(-SEARCH_USAGE_LIMITS.searches),
+    };
+    await atomicWriteFile(path.join(root, SEARCH_USAGE_FILE), `${JSON.stringify(next)}\n`);
+    return result;
+  }, { timeoutMs: options.timeoutMs ?? 500 });
 }

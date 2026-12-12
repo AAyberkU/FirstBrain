@@ -250,6 +250,19 @@
   sessions, scheduled doctor) are read-only warnings and never change the verdict. The scheduled
   doctor writes only its own runtime state files and is registered by the user, never by the
   installer or the updater.
+- Vault search is deterministic and local: no model call and no embeddings at query time. It ranks
+  passages of compiled knowledge, thread entries, and project notes; a result shares at least two
+  meaningful terms with the query (one for a one-word command-line query), and each note contributes
+  at most one passage. The index and usage records are Git-ignored runtime state that holds no prompt
+  or query text.
+- Compiled notes may carry search keywords (English plus the reply language) as one optional
+  frontmatter line; a note without keywords keeps the exact five-line frontmatter of earlier
+  releases. The keyword backfill changes existing notes only through the hash-bound knowledge-review
+  transaction, with an undo review.
+- The per-prompt search context (`search.autoContext`) is off by default. When on, it injects at most
+  two passages (2,000 characters) labelled as data, never repeats a passage in a session before
+  compaction, skips acknowledgements, synthetic prompts, slash commands, and subagent hooks, and
+  injects nothing on any failure or after its time limit.
 
 ## Git and synchronization
 

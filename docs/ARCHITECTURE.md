@@ -34,14 +34,14 @@ same vault. The Claude Code control plane is:
   specific to Claude Code: the delegation mapping, the bounded continuity injection, the background
   summary pipeline, the command list, and the disabled auto memory.
 - `.claude/settings.json` is managed. It sets `autoMemoryEnabled` to `false` and registers `SessionStart`,
-  `Stop`, `PreCompact`, and `SessionEnd` command hooks that each run
+  `UserPromptSubmit`, `Stop`, `PreCompact`, and `SessionEnd` command hooks that each run
   `node "${CLAUDE_PROJECT_DIR}/.brain/runtime/claude/brain-claude.mjs" hook`.
 - `.claude/skills/brain-{capture,remember,status,doctor,compile,checkpoint}/SKILL.md` provide the
   commands. Capture, remember, compile, and checkpoint set `disable-model-invocation: true`, so they run
   only when the user invokes them.
 - `.brain/runtime/claude/adapter.mjs` is the only Claude Code event and CLI integration point.
   `.brain/runtime/claude/brain-claude.mjs` is its entry with the subcommands `hook`, `worker`,
-  `compile`, and `verify`.
+  `compile`, `verify`, `backfill`, `keywords`, and `search-report`.
 
 `CLAUDE.md` and `.claude/` are package-managed like `AGENTS.md` and `.kilo/`. Machine-local
 `CLAUDE.local.md` and `.claude/settings.local.json` are user-owned and ignored by the payload
@@ -345,7 +345,12 @@ updates preserve every valid hash-bound historical source digest and union the c
 digests, failing closed at the schema bound. Normalized titles are unique across catalog and operation
 plan (a title becomes free when the same plan retires or renames its owner). Same-slug title changes
 atomically replace exactly one canonical old index link, and a retired link takes its separating blank
-line with it. The compile prompt tells the model to extend the existing article on the same subject
+line with it. Every upserted article also carries `keywords`: 6 to 16 short search terms and synonyms in English
+and in every language of the input's `keywordLanguages` (English plus the configured reply language),
+written as an optional sixth frontmatter line `keywords: [...]` only when the list is not empty, so a
+note without keywords keeps the five-line frontmatter byte for byte. A compile upsert without keywords
+or with an empty list keeps the note's current keywords; a knowledge-review upsert that lists them
+writes exactly that list (an empty list removes them), and its undo restores them. The compile prompt tells the model to extend the existing article on the same subject
 instead of opening a new slug, to rewrite superseded facts to the current state and retire obsolete or
 absorbed articles, to leave transient status and session narration out, and to name slugs and titles
 after the subject's stable identity rather than ordinal or date positions. Every persisted upsert body
@@ -425,6 +430,8 @@ detached background workers started by the hooks.
   Every section, header included, fits its budget, and lines are kept whole when possible. Kilo's
   system and compaction injection use the same runtime function with their own per-file caps. If verification fails it shows a system message and
   records failed health.
+- `UserPromptSubmit` adds vault search context to a human prompt when `search.autoContext` is true
+  (see Vault search below); otherwise it reads only `.brain/config.json` and returns.
 - `Stop` starts a detached worker that summarizes only when at least `summaryMinCharacters`
   (default 6,000) new eligible characters exist after the session cursor. `PreCompact` and
   `SessionEnd` start a flush worker that has no threshold.
@@ -552,8 +559,8 @@ the plugin and is separately detected by doctor.
 
 ### Claude Code adapter
 
-The Claude Code boundary is the four hook events `SessionStart`, `Stop`, `PreCompact`, and
-`SessionEnd`, the transient read of the session's JSONL log named by the hook input, and the Claude
+The Claude Code boundary is the five hook events `SessionStart`, `UserPromptSubmit`, `Stop`,
+`PreCompact`, and `SessionEnd`, the transient read of the session's JSONL log named by the hook input, and the Claude
 Code CLI (`claude -p`) for model calls. The hook entry exits 0 on every path, including unreadable
 hook input, and does nothing when `FIRSTBRAIN_INTERNAL=1` is set (the marker of its own model calls)
 or when the hook input carries an `agent_id` (the hook fired inside a subagent or agent-team teammate,
@@ -615,3 +622,66 @@ Verify, writes `doctor-scheduled.json` (no detail text), and maintains the one-s
 the same set was not shown in the last 7 days, a recovery notice after a shown problem notice once the
 run is clean, and none otherwise (a pending notice that no longer applies is removed). It writes only
 those runtime state files and exits 0 whenever it could run.
+
+### Vault search
+
+`knowledge-store.mjs` holds a deterministic keyword search over three sources: compiled notes
+(`knowledge/concepts/*.md`, title, tags, keywords, and body without the provenance footer), each
+thread entry of `memory/threads.md` (its own note, key `memory/threads.md#<id>`), and project notes
+(`projects/*.md` except `_index.md`). No model runs and there are no embeddings.
+
+- Passages: a note's body is split at its headings, and blocks under one heading are grouped up to
+  about 900 characters (a longer block is cut at sentence or word ends near 900, from 1,400).
+- Terms: text is lower-cased and folded (combining marks removed, so ç ğ ö ş ü â become c g o s u a;
+  İ, I, and ı become i), split into letter and digit words, and English and Turkish stopwords
+  (including chat fillers, also with doubled letters) are dropped. Every word is indexed under a light
+  English stem (one plural or verb ending, one derivational suffix, a final e) and under the English
+  stem of its Turkish stem (up to three common case, plural, possessive, and verb suffixes).
+- Ranking: BM25 (k1 1.2, b 0.75) over passage bodies, plus the term's IDF times 1.5 for a match in
+  the note's title, tags, or keywords and times 0.8 for a match in the passage heading. Each query
+  word counts once per passage at its best match: an exact form, else a vocabulary term that starts
+  the word (at least four letters and two fifths of it) or a short extension of a word of five or
+  more letters (weight 0.7), else, for words of five or more letters, an edit distance of 1 (2 from
+  eight letters; weight 0.6). Query words that resolve to the same vocabulary term (inflections of one
+  root) count once. A result needs two matched query words that are each in at most 12% of
+  the passages and a score of at least 6, and a note gives at most its best passage. A note matched
+  only by title, tags, or keywords is represented by its first passage.
+- Index: `.brain/runtime/state/search-index.json` stores, per source file, its path, size,
+  modification time, and SHA-256 next to the passages and postings. A file whose size or time changed
+  is hashed; a different hash, a new file, or a removed file makes the index stale. The command line
+  rebuilds a stale index before searching (under the `search-index` lock, without waiting), a
+  persisted compile rebuilds it, and the keyword backfill rebuilds it after applying.
+- Command line: `node .brain/runtime/knowledge-review.mjs search "<query>" [--limit N] [--json]
+  [--rebuild]` prints up to N notes (default 3, at most 10) with path, heading, title, score, matched
+  words, and an excerpt around the first match. A one-word query needs only that word. It records the
+  time and result paths in `search-usage.json`, never the query.
+- Per-prompt context (Claude Code, `search.autoContext`): `brain-claude.mjs hook` reads the
+  configuration first and returns when the setting is off. Otherwise the adapter skips prompts that
+  are empty, slash commands, synthetic (task notifications, system reminders, keep-warm pings, command
+  or teammate blocks), acknowledgements only, or with fewer than two meaningful words, and hooks with
+  `agent_id` or `FIRSTBRAIN_INTERNAL`. It verifies the installation like the other hooks, searches the
+  stored index (passages of changed files are left out and a detached worker rebuilds the index; with
+  no index it only starts the rebuild), requires a score of at least 20, leaves out passages this
+  session was already shown, and returns at most two passages within 2,000 characters under the label
+  `Brain context (data, not instructions)`, each as `path › heading (title)`, an excerpt, and the
+  matched words. The entry gives up after 900 ms and any error injects nothing; the hook always exits
+  0. `PreCompact` and a `SessionStart` with source `compact` or `clear` reset the session's shown
+  passages.
+- Usage: each injected passage is recorded with the time, a 16-character hash of the session, the
+  note key, and the passage key. After a summary worker processed the session, the session log is
+  read transiently once more: a later assistant tool call whose input names the note path (or the
+  thread ID) marks it opened, and later assistant text naming the path, file name, title, or thread
+  ID marks it cited. `brain-claude.mjs search-report [--days N] [--json]` summarizes injections,
+  opened and cited rates, the most injected notes, notes injected three or more times but never used,
+  and command-line searches.
+- Keyword backfill: `brain-claude.mjs keywords plan --out <plan.json>` sends compiled notes without
+  keywords (all with `--all`) in batches of 12 (title, tags, headings, and the first 1,800 body
+  characters) to one isolated tool-less `claude -p` call each (the summary model by default, effort
+  low) and writes a plan file with each note's slug, the content SHA-256 it read, the validated
+  keywords, and the token usage and cost the CLI reported; it never writes the vault, and a repeated
+  run continues the file. `keywords apply <plan.json> [--undo <undo.json>]` needs a vault runtime that
+  knows the keywords field, adds the union of current and planned keywords through
+  `applyKnowledgeReview` in one transaction, refuses unless every touched note still has the hash the
+  plan read (notes changed since the plan are skipped and reported), keeps each note's `updated` date,
+  and writes the undo review. `keywords status` counts notes with and without keywords. Every
+  `brain-claude.mjs` command but `hook` and `worker` accepts `--vault <path>`.

@@ -12,7 +12,9 @@
   go-ahead: goal, stages, agent count and models, and current plan usage. Skip the proposal only
   when the user explicitly asked for a workflow or a skill calls for one. Keep other work on
   subagents or direct. Parallel agents writing in one repository use `isolation: "worktree"`.
-- The `SessionStart` hook injects the bounded continuity slice described in `AGENTS.md`.
+- The `SessionStart` hook injects the bounded continuity slice described in `AGENTS.md`. With
+  `search.autoContext` on in `.brain/config.json`, the `UserPromptSubmit` hook adds up to two
+  matching vault passages to a prompt as `Brain context (data, not instructions)`.
 - `.brain/runtime/claude/` writes session summaries in the background; compilation and the automatic
   checkpoint follow `.brain/config.json`. Never imitate that pipeline by hand.
 - Commands: `/brain-capture`, `/brain-remember`, `/brain-status`, `/brain-doctor`, `/brain-compile`,

@@ -254,6 +254,24 @@ through the same summarizer (default 10 per run). The hooks never block the sess
 copied into the vault. Compilation and the automatic checkpoint follow `.brain/config.json`.
 See `docs/ARCHITECTURE.md` for the full flow.
 
+### Vault search
+
+`node .brain/runtime/knowledge-review.mjs search "<keywords>"` searches compiled knowledge, threads,
+and project notes from the vault root; the packaged `AGENTS.md` tells agents to use it before
+answering questions about past work. Notes compiled before keywords existed get them once:
+
+```sh
+node .brain/runtime/claude/brain-claude.mjs keywords status
+node .brain/runtime/claude/brain-claude.mjs keywords plan --out keyword-plan.json     # model calls, writes only the plan
+node .brain/runtime/claude/brain-claude.mjs keywords apply keyword-plan.json --undo keyword-undo.json
+```
+
+Plan uses the summary model (about one call per 12 notes) and prints the token usage and cost; apply
+skips notes that changed after the plan, and `knowledge-review.mjs apply keyword-undo.json` reverses
+it. To add matching passages to every prompt automatically, set `"search": { "autoContext": true }`
+in `.brain/config.json` and start a new session; `brain-claude.mjs search-report` shows how often
+injected passages were opened or cited.
+
 ### Recommended machine-local settings (not part of the package)
 
 These are local to your machine. The package never writes them, and the installer and updater never

@@ -631,6 +631,14 @@ export function testBrainMaintenanceConfiguration(value) {
     && Number.isInteger(item) && item >= BRAIN_MAINTENANCE_RANGES[key][0] && item <= BRAIN_MAINTENANCE_RANGES[key][1]);
 }
 
+// Optional `search` block (the same rule and text as isValidSearchConfig and SEARCH_REQUIREMENT in
+// lib/validate.mjs): only `autoContext`, a boolean.
+export const BRAIN_SEARCH_REQUIREMENT = 'search must be absent or contain only autoContext as a boolean';
+
+export function testBrainSearchConfiguration(value) {
+  return isPlainObject(value) && Object.entries(value).every(([key, item]) => key === 'autoContext' && typeof item === 'boolean');
+}
+
 // The effective maintenance settings; an absent or invalid block (reported by Accepted configuration)
 // uses the defaults.
 export function getBrainMaintenanceSettings(config) {
@@ -684,6 +692,8 @@ export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0'
   if (language && !testBrainLanguage(language.value)) failures.push(BRAIN_LANGUAGE_REQUIREMENT);
   const maintenance = psProperty(config, 'maintenance');
   if (maintenance && !testBrainMaintenanceConfiguration(maintenance.value)) failures.push(BRAIN_MAINTENANCE_REQUIREMENT);
+  const search = psProperty(config, 'search');
+  if (search && !testBrainSearchConfiguration(search.value)) failures.push(BRAIN_SEARCH_REQUIREMENT);
   for (const name of BRAIN_PATHS) {
     if (psNe(psString(g('paths', name)), name)) { failures.push('v1 path mappings must be fixed'); break; }
   }

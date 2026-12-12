@@ -19,6 +19,8 @@ way it is; [`ARCHITECTURE.md`](ARCHITECTURE.md) describes what it does in full d
 11. [Porting the tooling to Node with an oracle](#11-porting-the-tooling-to-node-with-an-oracle)
 12. [Versioned marker families with a legacy read
     path](#12-versioned-marker-families-with-a-legacy-read-path)
+13. [Local keyword search with an optional per-prompt
+    hint](#13-local-keyword-search-with-an-optional-per-prompt-hint)
 
 ## 1. Markdown files as the source of truth
 
@@ -354,3 +356,31 @@ code.
 **Consequences.** Upgraded vaults end with one marker family, while user-written bytes, summary
 bodies, and the ledger's processed pairs stay untouched. Rollback restores the exact prior bytes. The
 legacy read path remains in 1.x as a safety net and can be removed in a later major version.
+
+## 13. Local keyword search with an optional per-prompt hint
+
+**Context.** Bounded injection (section 5) shows recent work only; older decisions sit in hundreds of
+compiled notes that the agent finds only when it thinks to search. The user often writes in another
+language than the notes (for example Turkish prompts over English notes), with typos and inflected
+words, and a model call or a local model at prompt time was ruled out for cost and latency.
+
+**Decision.** A deterministic keyword index over compiled knowledge, threads, and project notes:
+heading-aware passages, diacritic folding, light English and Turkish stemming, BM25 with title, tag,
+keyword, and heading boosts, prefix and edit-distance fallbacks, at least two shared rare words, and
+one passage per note. The compile writes English and reply-language keywords into each note, so
+cross-language recall comes from durable, reviewable note metadata rather than from a translation step
+at query time. Agents call the search on demand; a per-prompt hint that injects at most two passages,
+labelled as data, ships disabled until measurements on real questions justify it.
+
+**Alternatives considered.**
+
+- *Embeddings or a local model*: better paraphrase recall, but a dependency, an opaque index, and
+  per-prompt compute.
+- *A model call per prompt*: the best relevance, but latency and usage on every message.
+- *Only the agent's own file search*: no new code, but exact-string search misses inflected,
+  misspelled, and cross-language wording, and the agent does not know when to look.
+
+**Consequences.** Search takes milliseconds after a Node.js start and needs no network. Recall of
+wording that shares no word with a note depends on the keywords, so the backfill and the compile
+prompt matter. A lexical hint can be wrong, which is why it is labelled as data, capped, deduplicated
+per session, measured with usage records, and off by default.

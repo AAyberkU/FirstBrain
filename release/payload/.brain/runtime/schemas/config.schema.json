@@ -127,6 +127,14 @@
         "catchUpSessionsPerRun": { "description": "Earlier Claude Code sessions one session-start catch-up summarizes (default 3).", "type": "integer", "minimum": 1, "maximum": 50 }
       }
     },
+    "search": {
+      "description": "Optional vault search settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "autoContext": { "description": "Claude Code adds up to two matching vault passages to each prompt (default false).", "type": "boolean" }
+      }
+    },
     "secrets": {
       "description": "Optional. block (default when absent) rejects credential material in persisted text; vault keeps credentials in secrets/ and redacts them from generated memory.",
       "type": "object",

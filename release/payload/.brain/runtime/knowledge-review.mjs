@@ -3,10 +3,18 @@
 //
 //   node .brain/runtime/knowledge-review.mjs plan <review.json> [--json]
 //   node .brain/runtime/knowledge-review.mjs apply <review.json> [--undo <undo.json>] [--expect-plan <digest>] [--json]
+//   node .brain/runtime/knowledge-review.mjs search "<query>" [--limit N] [--json] [--rebuild]
+//
+// `search` is the read-only vault search for agents (compiled knowledge, thread entries, and project
+// notes; see the vault search section of knowledge-store.mjs). It prints the best passage of up to
+// --limit notes (default 3, at most 10) with its path, heading, a short excerpt, and the matched terms.
+// A missing or stale index is rebuilt first (--rebuild always rebuilds it); nothing else is written
+// except a content-free usage record (time and result paths, never the query).
 //
 // The review file is {"title":"short heading","operations":[...]} holding exactly the compile operation
 // shapes, {"type":"upsert-knowledge","article":{"slug","title","body","sourceDigests":[...],"tags":[...]}}
-// and {"type":"retire-knowledge","slug":"..."}; every slug appears at most once (up to 2,000 operations).
+// (optionally with "keywords":[...]; an upsert without keywords keeps the note's current keywords) and
+// {"type":"retire-knowledge","slug":"..."}; every slug appears at most once (up to 2,000 operations).
 // `plan` validates the file against the current notes and dry-runs the persistence; it writes nothing.
 // `apply` persists every operation in one recoverable transaction through persistKnowledgeReview in
 // knowledge-store.mjs (notes, knowledge/index.md links, content safety with the vault's secrets.mode,
@@ -21,7 +29,8 @@
 // - Concurrency: apply holds the `knowledge-review` lock and takes the `plugin-compile` lock without
 //   waiting, so it refuses while a compile runs and a compile cannot start during the apply.
 // - `--undo <file>` first writes the review that reverses the apply: every changed or retired note is
-//   re-upserted with its prior title, body, source digests, and tags, and every created slug is retired.
+//   re-upserted with its prior title, body, source digests, tags, and keywords, and every created slug is
+//   retired.
 //   Apply refuses --undo when a prior digest would no longer be recorded anywhere afterwards.
 //
 // Writing a review file (consolidation guidance):
@@ -202,7 +211,13 @@ function undoOperations(review, built, snapshot, unchanged, safety) {
     const prior = runtime.readCompiledKnowledgeArticle(snapshot.catalog.notes.get(slug).content, safety);
     operations.push({
       type: 'upsert-knowledge',
-      article: { slug, title: prior.title, body: prior.body, sourceDigests: [...prior.sourceDigests], tags: [...prior.tags] },
+      article: {
+        slug, title: prior.title, body: prior.body, sourceDigests: [...prior.sourceDigests], tags: [...prior.tags],
+        // An upsert without keywords keeps the current ones, so the list is restored explicitly only when
+        // the note had keywords or the review set them.
+        ...(prior.keywords.length || (operation.type === 'upsert-knowledge' && operation.article.keywords !== undefined)
+          ? { keywords: [...prior.keywords] } : {}),
+      },
     });
   }
   for (const slug of built.classes.created) operations.push({ type: 'retire-knowledge', slug });
@@ -219,10 +234,21 @@ async function review(root, value, options, dryRun) {
   const normalized = normalizeReview(value, safety);
   const snapshot = await readSnapshot(vault, safety);
   const built = buildReview(normalized, snapshot);
+  // Callers that built the operations from notes they read earlier (the keyword backfill) bind each
+  // touched slug to the content SHA-256 they read; any other content refuses the whole review.
+  if (options.expectedHashes instanceof Map) {
+    const moved = [...options.expectedHashes].filter(([slug, sha256]) => snapshot.catalog.notes.get(slug)?.contentSha256 !== sha256).map(([slug]) => slug);
+    if (moved.length) throw new ReviewInputError([`note(s) changed since they were read: ${moved.join(', ')}`]);
+  }
   if (!dryRun && options.expectPlan !== undefined && options.expectPlan !== built.planDigest) {
     throw new ReviewInputError([`the plan digest is now ${built.planDigest}, not ${options.expectPlan}: the file or a note it touches changed since plan; run plan again`]);
   }
-  const persistOptions = { preconditions: built.preconditions, articleDate: runtime.localDate(clock()), ...safety };
+  const persistOptions = {
+    preconditions: built.preconditions,
+    articleDate: runtime.localDate(clock()),
+    ...(options.articleDates instanceof Map ? { articleDates: options.articleDates } : {}),
+    ...safety,
+  };
   const planned = await runtime.persistKnowledgeReview(vault, normalized.operations, { ...persistOptions, dryRun: true });
   const unchanged = new Set(planned.unchangedPaths.map(slugFromPath));
   let result = planned;
@@ -320,9 +346,75 @@ export function formatReport(report) {
   return lines.join('\n');
 }
 
-const USAGE = 'Usage: node .brain/runtime/knowledge-review.mjs plan|apply <review.json> [--undo <undo.json>] [--expect-plan <digest>] [--json]';
+const USAGE = 'Usage: node .brain/runtime/knowledge-review.mjs plan|apply <review.json> [--undo <undo.json>] [--expect-plan <digest>] [--json]\n'
+  + '       node .brain/runtime/knowledge-review.mjs search "<query>" [--limit N] [--json] [--rebuild]';
+export const SEARCH_RESULT_LIMIT = 10;
+
+function parseSearchArguments(argv) {
+  const words = [];
+  const flags = { json: false, rebuild: false, limit: 3 };
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = String(argv[index]);
+    if (argument === '--json') flags.json = true;
+    else if (argument === '--rebuild') flags.rebuild = true;
+    else if (argument === '--limit') {
+      const value = argv[(index += 1)];
+      if (!/^[1-9][0-9]?$/u.test(String(value ?? '')) || Number(value) > SEARCH_RESULT_LIMIT) return undefined;
+      flags.limit = Number(value);
+    } else words.push(argument);
+  }
+  const query = words.join(' ').trim();
+  return query ? { mode: 'search', query, ...flags } : undefined;
+}
+
+// One search result as text lines: `path › heading (score; matched)` then the excerpt.
+export function formatSearchReport(report) {
+  const lines = [];
+  const { results, terms, index } = report;
+  if (!results.length) {
+    lines.push(terms.length === 0
+      ? 'FirstBrain search: the query has no searchable terms.'
+      : `FirstBrain search: no note shares enough terms with: ${terms.join(', ')}. Try other or English keywords, or search memory/daily/ with your file search.`);
+  } else {
+    lines.push(`FirstBrain search: ${results.length} result(s) for ${terms.join(', ')}`);
+    results.forEach((item, position) => {
+      const heading = item.heading && item.heading !== item.title ? ` › ${item.heading}` : '';
+      const title = item.kind === 'thread' ? '' : `${item.title}; `;
+      lines.push(`${position + 1}. ${item.key}${heading} (${title}score ${item.score}; matched: ${item.matched.join(', ')})`);
+      lines.push(`   ${item.excerpt}`);
+    });
+  }
+  lines.push(`Index: ${index.passages} passages, built ${index.builtAt ?? 'never'}${index.rebuilt ? ' (rebuilt now)' : ''}.`);
+  return lines.join('\n');
+}
+
+async function searchCommand(root, args, out) {
+  try {
+    await readFile(path.join(root, '.brain', 'config.json'));
+  } catch {
+    throw new ReviewInputError(['run search from the vault root (no .brain/config.json here)']);
+  }
+  // A one-word query cannot share two terms with a note, so it needs one.
+  const terms = runtime.searchQueryTerms(args.query);
+  const report = await runtime.searchVault(root, args.query, {
+    limit: args.limit,
+    rebuild: args.rebuild ? 'always' : 'auto',
+    limits: { minimumSharedTerms: Math.min(runtime.SEARCH_LIMITS.minimumSharedTerms, Math.max(1, terms.length)) },
+  });
+  try {
+    await runtime.updateSearchUsage(root, (usage) => {
+      usage.searches.push({ at: new Date().toISOString(), results: report.results.length, notes: report.results.map((item) => item.key) });
+    }, { timeoutMs: 200 });
+  } catch {
+    // Usage statistics are optional; a busy or unwritable state file never fails a search.
+  }
+  const shown = { ...report, results: report.results.map(({ text, ...item }) => item) };
+  out.write(`${args.json ? JSON.stringify(shown, null, 2) : formatSearchReport(shown)}\n`);
+  return 0;
+}
 
 function parseArguments(argv) {
+  if (argv[0] === 'search') return parseSearchArguments(argv.slice(1));
   const [mode, file, ...rest] = argv;
   const flags = { json: false, undo: undefined, expectPlan: undefined };
   for (let index = 0; index < rest.length; index += 1) {
@@ -346,6 +438,14 @@ export async function main(argv, io = {}) {
     return 2;
   }
   const root = path.resolve(io.cwd ?? process.cwd());
+  if (args.mode === 'search') {
+    try {
+      return await searchCommand(root, args, out);
+    } catch (error) {
+      err.write(`Search failed.\n  ${error instanceof ReviewInputError ? error.problems.join('\n  ') : error.message}\n`);
+      return 1;
+    }
+  }
   try {
     let value;
     try {

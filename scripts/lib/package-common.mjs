@@ -908,6 +908,7 @@ export function assertPackageConfig(targetRoot) {
   for (const secretsFailure of getPackageSecretsConfigFailures(config)) failures.push(secretsFailure);
   for (const languageFailure of getPackageLanguageConfigFailures(config)) failures.push(languageFailure);
   for (const maintenanceFailure of getPackageMaintenanceConfigFailures(config)) failures.push(maintenanceFailure);
+  for (const searchFailure of getPackageSearchConfigFailures(config)) failures.push(searchFailure);
   const fixedPaths = ['inbox','projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge', 'archive', 'memory', 'templates'];
   for (const name of fixedPaths) {
     if (psNe(psString(get('paths', name)), name)) { failures.push('fixed v1 path mappings'); break; }
@@ -1412,6 +1413,19 @@ export function getPackageMaintenanceConfigFailures(config) {
     && Object.entries(value).every(([key, item]) => Object.hasOwn(MAINTENANCE_RANGES, key)
       && Number.isInteger(item) && item >= MAINTENANCE_RANGES[key][0] && item <= MAINTENANCE_RANGES[key][1]);
   return valid ? [] : ['maintenance thresholds'];
+}
+
+/**
+ * Optional top-level `search`: absent, or an object whose only property is the boolean autoContext
+ * (the rule of isValidSearchConfig in lib/validate.mjs and testBrainSearchConfiguration in the doctor).
+ */
+export function getPackageSearchConfigFailures(config) {
+  const property = config === null || config === undefined || !isPsObject(config) ? null : psProperty(config, 'search');
+  if (property === null) return [];
+  const value = property.value;
+  const valid = property.name === 'search' && isPsObject(value) && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => key === 'autoContext' && typeof item === 'boolean');
+  return valid ? [] : ['search settings'];
 }
 
 export function getPackageSecretsConfigFailures(config) {

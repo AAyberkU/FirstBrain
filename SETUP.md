@@ -167,6 +167,26 @@ The maintenance rows `Rules file size`, `Instruction links`, `Inbox note age`, `
 `Unsummarized sessions`, and `Scheduled doctor` are warnings only and never fail the verdict; their
 thresholds are the optional `maintenance` block of `.brain/config.json` (`docs/CONFIGURATION.md`).
 
+### Recall check
+
+A healthy doctor proves the files; the recall check proves that a new session actually remembers.
+An installation is reported as successful only after it passes:
+
+1. Save one harmless sample fact (never personal, sensitive, or credential data) as one line in
+   `memory/profile.md`, for example `- Recall check (2026-01-31): the recall-check word is heron`
+   (inside a vault session, `/brain-remember The recall-check word is heron.` writes it there).
+2. Confirm the write: `git diff -- memory/profile.md` shows exactly that added line. It stays
+   uncommitted (doctor reports `Working tree status` as a warning) until you keep or delete it.
+3. Open a new session in the vault root (Claude Code: start `claude` again, not `--continue` or
+   `--resume`; Kilo: restart without `--pure`) and ask, without repeating the fact, "What is my
+   recall-check fact?". Claude Code loads `memory/profile.md` through `CLAUDE.md`; Kilo loads only
+   `AGENTS.md` and reads the profile as its memory routing directs.
+4. A wrong or missing answer means the session did not load the vault's instructions: check its
+   working directory and the folder trust prompt, then run the doctor again.
+
+The background summaries are the other half of memory: after a session ends, its summary appears in
+`memory/daily/` and the next session start lists it under recent sessions.
+
 ### Scheduled doctor (optional)
 
 A daily doctor run tells you about problems at the next Claude Code session start instead of waiting

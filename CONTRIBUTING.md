@@ -36,6 +36,12 @@ tests that replay or compare an archived release) need `releases/0.4.1` and `rel
 skip, and the gate prints one note saying so. `FIRSTBRAIN_REQUIRE_RELEASE_ARCHIVES=1` turns a
 missing archive into a failure.
 
+Upgrades from the releases published on GitHub are checked separately by
+`node tests/published-upgrade.mjs --published AAyberkU/FirstBrain` (needs the `gh` CLI), which the
+`published-upgrade.yml` workflow runs on all three operating systems: it installs each published
+release asset with its own installer and upgrades it with this source's Fast route and Full updater
+(see `docs/RELEASE.md`).
+
 ## Update routes
 
 **Fast (DEV overlay).** `scripts/local-update.mjs` is the default route for every package change. It

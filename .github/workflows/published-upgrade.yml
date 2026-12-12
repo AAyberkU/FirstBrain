@@ -1,0 +1,62 @@
+name: Published upgrade
+
+# Upgrades vaults installed from the actually published releases with this checkout's update routes:
+# each release's GitHub asset is downloaded, installed with its own installer into a temporary vault,
+# upgraded with this source's Fast route and Full updater (a synthetic next release while no newer
+# release has been cut), and checked with the installed doctor. A release without an asset is built
+# from its tag. See tests/published-upgrade.mjs. No model call, no secret: the only credential is the
+# workflow's automatic read-only token, which the gh CLI uses to list and download release assets.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  schedule:
+    # Weekly, so a newly published release or a runner image change is caught without a push.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    name: Upgrade from published releases (${{ matrix.os }}, Node.js ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The supported minimum line (engines >=20.11) and the newest line the full gate covers.
+        node: ['20', '26']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (with tags, to prove each asset is its tag's build)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Configure a Git identity for the test vaults
+        run: |
+          git config --global user.name "FirstBrain CI"
+          git config --global user.email "ci@firstbrain.invalid"
+          git config --global init.defaultBranch main
+
+      - name: Install published releases and upgrade them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/published-upgrade.mjs --published "$GITHUB_REPOSITORY"

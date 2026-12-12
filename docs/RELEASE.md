@@ -117,6 +117,20 @@ bytes, Full Plan/Apply/Verify/Finalize, a Fast overlay of the next version and i
 injected failure after every Apply mutation, a kill at every Finalize boundary, interrupted
 rollbacks, and Finalize recovery.
 
+Upgrades from the actually published releases are tested by `.github/workflows/published-upgrade.yml`
+on Windows, macOS, and Linux (on every push and pull request, when a release is published, and
+weekly). It runs `node tests/published-upgrade.mjs --published <owner/repo>`, which downloads every
+published release asset, proves that it equals the build of its tag, installs it with its own
+installer, and upgrades it with this source: the Fast route, then the Full updater (through a
+synthetic next release built from this source while the source still declares the published version;
+through this source's own updater once it holds the reviewed edge from that version), with the
+installed doctor after every step and a Fast `rollback --all` back to the published bytes. A release
+without an asset is built from its tag. Run the same command locally before cutting a release (it
+needs the `gh` CLI; `--release <extracted-dir>` and `--tag <tag>` check a single release instead).
+Publish the release asset as a real zip archive (`tar -a -c -f firstbrain-X.Y.Z.zip firstbrain-X.Y.Z`
+with bsdtar, or `Compress-Archive` on Windows); a plain `tar -cf` writes a tar archive whatever the
+file name says, and the workflow warns about it.
+
 The one-time 0.4.2-to-1.0.0 edge, which also moves a vault from the pre-1.0 identity to the
 `firstbrain` identity, is validated against the archived 0.4.2 release (kept outside the public
 repository; the tests skip without it). `tests/node/upgrade-legacy.test.mjs` and

@@ -82,7 +82,28 @@ node .brain/managed/scripts/brain-doctor.mjs --mode verify
 
 Report the resolved target path, package version, release manifest result, plugin digest result,
 enabled harnesses, reply language, Git baseline commit, remote count, version marker, Claude Code
-status, and doctor result. A missing plugin is a release blocker, not an optional warning.
+status, doctor result, and recall check result. A missing plugin is a release blocker, not an optional
+warning.
+
+## Recall check (before you report success)
+
+The installation is not successful until memory survives a new session. After the doctor passes:
+
+1. Ask the user for one harmless sample fact, or offer one (for example "the recall-check word is
+   heron"); never use personal, sensitive, or credential data. Append it to `memory/profile.md` as one
+   line: `- Recall check (<YYYY-MM-DD>): <fact>`.
+2. Verify the write: read the file back, and `git diff -- memory/profile.md` must show exactly that one
+   added line. Leave it uncommitted (doctor's `Working tree status` warning is expected); the user
+   keeps or deletes it later.
+3. Ask the user to open a new session in the vault root (Claude Code: quit and start `claude` again,
+   not `--continue` or `--resume`; Kilo: restart without `--pure`) and to ask it, without repeating
+   the fact, "What is my recall-check fact?". Claude Code loads `memory/profile.md` through
+   `CLAUDE.md`; Kilo loads only `AGENTS.md` and finds the fact in `memory/profile.md` as its memory
+   routing directs.
+4. Report success only after the user confirms that the new session answered correctly. Until then
+   report "installed and doctor-verified, recall check pending". If the new session cannot answer, its
+   working directory is not the vault root, the folder trust prompt was declined, or the instructions
+   did not load: fix that and run the doctor again; never claim cross-session memory works.
 
 ## Claude Code after installation
 

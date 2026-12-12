@@ -32,6 +32,12 @@
         ]
       }
     },
-    "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$" }, "maxItems": 50 }
+    "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$" }, "maxItems": 50 },
+    "ruleCandidates": {
+      "description": "Optional. Lasting rules or corrections the user stated in the chunk, one line each; never written to memory/rules.md automatically.",
+      "type": "array",
+      "items": { "type": "string", "maxLength": 300, "pattern": "^[^\\r\\n]*$" },
+      "maxItems": 5
+    }
   }
 }

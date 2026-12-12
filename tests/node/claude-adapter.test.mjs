@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,9 @@ import test from 'node:test';
 import { acquireFileLock } from '../../release/payload/.brain/runtime/index.mjs';
 import { COMPILE_SYSTEM, PACKAGE_VERSION } from '../../release/payload/.brain/runtime/automation.mjs';
 import {
+  backfillCommand,
   CLAUDE_MANAGED_FILES,
+  claudeProjectFolder,
   compileCommand,
   compileOutputSchema,
   escapedArgumentLength,
@@ -669,5 +671,121 @@ test('managed hash checks accept a verified Fast overlay and fail closed on inva
     await assert.rejects(verify(root), (error) => error.stage === 'dev-overlay');
   } finally {
     mock.restore();
+  }
+});
+
+test('notices take their room from the continuity budget: a doctor notice and unsaved rule candidates', async () => {
+  const { root, sessions } = await createVault();
+  const sourcePath = await writeSession(sessions, 'session-ffff-0010', [user('u1', 'Hello.')]);
+  const ids = Array.from({ length: 80 }, (_, index) => `budget-${String(index).padStart(2, '0')}`);
+  await writeFile(path.join(root, 'memory', 'threads.md'), ['# Active Threads', '', ...ids.map((id) => `- \`${id}\` — ${'Thread detail. '.repeat(8)}`)].join('\n'));
+  await writeFile(path.join(root, 'memory', 'daily', '2026-10-19.md'), ['### Thread updates', '', ...ids.map((id) => `- \`${id}\` — update: touched.`), ''].join('\n'));
+  const clock = () => new Date(2026, 9, 20, 12);
+  const input = { session_id: 'session-ffff-0010', transcript_path: sourcePath, hook_event_name: 'SessionStart' };
+  const before = JSON.parse(await handleHook(root, input, { spawnWorker: () => {}, clock })).hookSpecificOutput.additionalContext;
+  await writeFile(path.join(root, '.brain', 'runtime', 'state', 'doctor-notice.json'), JSON.stringify({
+    schemaVersion: 1, kind: 'problem', text: '2026-10-20: 1 problem row(s): Rules file size WARN. Run /brain-doctor for details.',
+    fingerprint: 'a'.repeat(64), createdAt: new Date().toISOString(),
+  }));
+  const output = JSON.parse(await handleHook(root, input, { spawnWorker: () => {}, clock }));
+  const after = output.hookSpecificOutput.additionalContext;
+  assert.match(output.systemMessage, /^FirstBrain scheduled doctor: 2026-10-20: 1 problem row\(s\): Rules file size WARN\./u);
+  assert.match(after, /\n\n## Brain notices\nScheduled doctor: 2026-10-20: .+ Tell the user once, briefly\.\n\n## Recent sessions/u);
+  assert.ok(after.length <= before.length + 20, `context grew from ${before.length} to ${after.length}`);
+  // Claimed once: the next session start shows nothing.
+  const again = JSON.parse(await handleHook(root, input, { spawnWorker: () => {}, clock }));
+  assert.equal(again.systemMessage, undefined);
+  assert.equal(again.hookSpecificOutput.additionalContext, before);
+});
+
+test('a summary with rule candidates is persisted, indexed, and offered once at the next session start', async () => {
+  const { root, sessions } = await createVault();
+  const sourcePath = await writeSession(sessions, 'session-gggg-0011', [
+    user('u1', 'From now on, answer in short bullets.'),
+    assistant('a1', 'Understood.'),
+  ]);
+  const mock = await useMock(root, [{ ...validSummary('Answer style correction'), ruleCandidates: ['Answer in short bullets.'] }]);
+  try {
+    const result = await runWorker(root, { mode: 'session', flush: true, sessionId: 'session-gggg-0011', sourcePath }, { clock: todayNoon });
+    assert.equal(result.summarized, 1);
+    const [call] = await mock.calls();
+    const schema = JSON.parse(call.args[call.args.indexOf('--json-schema') + 1]);
+    assert.ok(schema.required.includes('ruleCandidates'));
+    assert.match(call.args[call.args.indexOf('--system-prompt') + 1], /ruleCandidates lists at most 5 lasting working rules/u);
+  } finally {
+    mock.restore();
+  }
+  assert.match(await dailyEntries(root), /### Rule candidates\n\n- Answer in short bullets\.\n\n### Thread updates/u);
+  const input = { session_id: 'session-gggg-0012', transcript_path: path.join(sessions, 'session-gggg-0012.jsonl'), hook_event_name: 'SessionStart' };
+  const first = JSON.parse(await handleHook(root, input, { spawnWorker: () => {}, clock: todayNoon })).hookSpecificOutput.additionalContext;
+  assert.match(first, /## Brain notices\nPossible unsaved correction\(s\) from recent sessions: "Answer in short bullets\." \(\d{4}-\d{2}-\d{2}\)\. Check memory\/rules\.md/u);
+  const second = JSON.parse(await handleHook(root, input, { spawnWorker: () => {}, clock: todayNoon })).hookSpecificOutput.additionalContext;
+  assert.doesNotMatch(second, /Possible unsaved correction/u);
+  // Never written to rules.md.
+  assert.equal(await readFile(path.join(root, 'memory', 'rules.md'), 'utf8'), '# Durable Rules\n');
+});
+
+test('catch-up honors maintenance.catchUpSessionsPerRun and backfill lists and summarizes the rest in the foreground', async () => {
+  const { root, sessions } = await createVault();
+  const config = JSON.parse(await readFile(path.join(root, '.brain', 'config.json'), 'utf8'));
+  config.maintenance = { catchUpSessionsPerRun: 1 };
+  await writeFile(path.join(root, '.brain', 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+  const current = await writeSession(sessions, 'session-0000-current', [user('u0', 'Current session.')]);
+  // Distinct modification times fix the oldest-first order (the current session is the oldest).
+  const base = todayNoon().getTime() - 4 * 3_600_000;
+  await utimes(current, new Date(base), new Date(base));
+  for (const [offset, id] of ['session-1111-first', 'session-2222-second', 'session-3333-third'].entries()) {
+    const file = await writeSession(sessions, id, [user(`u-${id}`, `Durable decision in ${id}.`), assistant(`a-${id}`, 'Recorded.')]);
+    const time = new Date(base + (offset + 1) * 60_000);
+    await utimes(file, time, time);
+  }
+  const mock = await useMock(root, [validSummary('One'), validSummary('Two'), validSummary('Three')]);
+  try {
+    const first = await runWorker(root, { mode: 'catch-up', sessionId: 'session-0000-current', sourcePath: current }, { clock: todayNoon });
+    assert.equal(first.processed, 1);
+    assert.equal(first.pending, true);
+    assert.equal((await mock.calls()).length, 1);
+
+    const listed = await backfillCommand(root, { list: true, folder: sessions, clock: todayNoon });
+    assert.equal(listed.exitCode, 0);
+    assert.match(listed.lines[0], /^BACKFILL: 3 session\(s\) not yet confirmed as summarized in /u);
+    assert.ok(listed.lines.some((line) => /^- session-2222-second \(\d{4}-\d{2}-\d{2}, \d+ day\(s\) before the 30-day cleanup\)$/u.test(line)));
+    assert.equal((await mock.calls()).length, 1, 'listing makes no model call');
+
+    const only = await backfillCommand(root, { sessions: ['session-2222-second'], folder: sessions, clock: todayNoon });
+    assert.deepEqual(only.lines, ['BACKFILL: processed=1 remaining=0', '- session-2222-second complete summaries=1']);
+    // Without --session, backfill also takes sessions a session start would skip as current.
+    const rest = await backfillCommand(root, { folder: sessions, clock: todayNoon });
+    assert.equal(rest.exitCode, 0);
+    assert.match(rest.lines[0], /^BACKFILL: processed=2 remaining=0$/u);
+    assert.deepEqual(rest.lines.slice(1).map((line) => line.split(' ').slice(0, 3).join(' ')).sort(), ['- session-0000-current complete', '- session-3333-third complete']);
+    const index = JSON.parse(await readFile(path.join(root, '.brain', 'runtime', 'state', 'claude-sessions.json'), 'utf8'));
+    for (const id of ['session-0000-current', 'session-1111-first', 'session-2222-second', 'session-3333-third']) assert.equal(index.sessions[id]?.complete, true, id);
+    assert.deepEqual((await backfillCommand(root, { list: true, folder: sessions, clock: todayNoon })).lines, [`BACKFILL: 0 session(s) not yet confirmed as summarized in ${sessions}`]);
+    assert.equal((await backfillCommand(root, { sessions: ['bad id!'], folder: sessions })).exitCode, 2);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('the Claude Code project folder follows the path-to-name rule and CLAUDE_CONFIG_DIR', () => {
+  assert.equal(claudeProjectFolder('C:\\Brain', {}, 'C:\\Users\\me').replaceAll('\\', '/').endsWith('/.claude/projects/' + path.resolve('C:\\Brain').replace(/[^A-Za-z0-9]/gu, '-')), true);
+  const configured = claudeProjectFolder(path.join(os.tmpdir(), 'My Vault'), { CLAUDE_CONFIG_DIR: path.join(os.tmpdir(), 'cc') }, os.homedir());
+  assert.equal(path.dirname(configured), path.join(os.tmpdir(), 'cc', 'projects'));
+  assert.match(path.basename(configured), /-My-Vault$/u);
+});
+
+test('brain-claude.mjs backfill rejects unknown or incomplete arguments before any work', async () => {
+  const { root } = await createVault();
+  const entry = path.join(root, '.brain', 'runtime', 'claude', 'brain-claude.mjs');
+  const { spawnSync } = await import('node:child_process');
+  for (const [args, message] of [
+    [['--bogus'], 'Unknown argument: --bogus'],
+    [['--limit'], 'Missing a value for --limit.'],
+    [['--limit', '0'], "Invalid --limit value '0'; expected 1 to 100."],
+  ]) {
+    const result = spawnSync(process.execPath, [entry, 'backfill', ...args], { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, CLAUDECODE: '' } });
+    assert.equal(result.status, 2, args.join(' '));
+    assert.equal(result.stderr, `${message}\nUsage: brain-claude.mjs backfill [--list] [--limit N] [--session <id>]...\n`);
   }
 });

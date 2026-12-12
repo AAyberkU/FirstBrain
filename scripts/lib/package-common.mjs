@@ -907,6 +907,7 @@ export function assertPackageConfig(targetRoot) {
   if (psNe(get('cloudSync', 'enabled'), false) || psNe(get('mem0', 'enabled'), false) || psNe(get('persona', 'enabled'), false)) failures.push('v1 exclusions');
   for (const secretsFailure of getPackageSecretsConfigFailures(config)) failures.push(secretsFailure);
   for (const languageFailure of getPackageLanguageConfigFailures(config)) failures.push(languageFailure);
+  for (const maintenanceFailure of getPackageMaintenanceConfigFailures(config)) failures.push(maintenanceFailure);
   const fixedPaths = ['inbox','projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge', 'archive', 'memory', 'templates'];
   for (const name of fixedPaths) {
     if (psNe(psString(get('paths', name)), name)) { failures.push('fixed v1 path mappings'); break; }
@@ -1394,6 +1395,23 @@ export function testPackageSecretsConfiguration(secrets) {
   if (names.length !== 1 || names[0] !== 'mode') return false;
   const mode = psGet(secrets, 'mode');
   return typeof mode === 'string' && (mode === 'block' || mode === 'vault');
+}
+
+const MAINTENANCE_RANGES = Object.freeze({ rulesWarnBytes: [1024, 10485760], inboxMaxAgeDays: [1, 3650], catchUpSessionsPerRun: [1, 50] });
+
+/**
+ * Optional top-level `maintenance`: absent, or an object whose every property is one of
+ * rulesWarnBytes, inboxMaxAgeDays, and catchUpSessionsPerRun with an integer in its range (the rule
+ * of isValidMaintenanceConfig in lib/validate.mjs and testBrainMaintenanceConfiguration in the doctor).
+ */
+export function getPackageMaintenanceConfigFailures(config) {
+  const property = config === null || config === undefined || !isPsObject(config) ? null : psProperty(config, 'maintenance');
+  if (property === null) return [];
+  const value = property.value;
+  const valid = property.name === 'maintenance' && isPsObject(value) && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => Object.hasOwn(MAINTENANCE_RANGES, key)
+      && Number.isInteger(item) && item >= MAINTENANCE_RANGES[key][0] && item <= MAINTENANCE_RANGES[key][1]);
+  return valid ? [] : ['maintenance thresholds'];
 }
 
 export function getPackageSecretsConfigFailures(config) {

@@ -39,7 +39,11 @@ const CONTINUITY_FILES = Object.freeze(['recent-sessions.md', 'threads.md']);
 const CONTINUITY_CHARACTERS = 9_000;
 // The recent sessions are capped so the recency-ordered threads keep the rest of the budget.
 const CONTINUITY_FILE_CHARACTERS = Object.freeze({ 'recent-sessions.md': 4_000 });
+// Earlier sessions one catch-up summarizes: `maintenance.catchUpSessionsPerRun` in .brain/config.json
+// (default 3). `backfill` defaults to BACKFILL_SESSIONS and accepts up to BACKFILL_MAXIMUM_SESSIONS.
 const CATCH_UP_SESSIONS_PER_RUN = 3;
+const BACKFILL_SESSIONS = 10;
+const BACKFILL_MAXIMUM_SESSIONS = 100;
 const CATCH_UP_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const SOURCE_MAXIMUM_BYTES = 256 * 1024 * 1024;
 const MODEL_EFFORT = Object.freeze({ summary: 'medium', compile: 'high' });
@@ -65,7 +69,7 @@ const STRING_ARRAY = Object.freeze({ type: 'array', items: { type: 'string' } })
 export const SUMMARY_OUTPUT_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  required: ['kind', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags'],
+  required: ['kind', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags', 'ruleCandidates'],
   properties: {
     kind: { type: 'string', enum: ['summary', 'no-content'] },
     title: { type: 'string' },
@@ -88,6 +92,7 @@ export const SUMMARY_OUTPUT_SCHEMA = Object.freeze({
       },
     },
     tags: STRING_ARRAY,
+    ruleCandidates: STRING_ARRAY,
   },
 });
 
@@ -615,15 +620,33 @@ async function readSessionIndex(ctx) {
   return value?.schemaVersion === 1 && value.sessions && typeof value.sessions === 'object' ? value : { schemaVersion: 1, sessions: {} };
 }
 
+function catchUpLimit(ctx) {
+  const value = ctx.runtime.maintenanceSettings?.(ctx.config)?.catchUpSessionsPerRun;
+  return Number.isInteger(value) && value >= 1 ? value : CATCH_UP_SESSIONS_PER_RUN;
+}
+
+// The Claude Code project folder of a working directory: `<config dir>/projects/<path>`, where every
+// character of the absolute path other than an ASCII letter or digit becomes `-` (C:\Brain ->
+// C--Brain). The config directory is CLAUDE_CONFIG_DIR when set, otherwise ~/.claude. Claude Code
+// shortens very long names differently; the hooks always use the real folder of the session log.
+export function claudeProjectFolder(root, env = process.env, home = os.homedir()) {
+  const configDirectory = typeof env.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+    ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home, '.claude');
+  return path.join(configDirectory, 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/gu, '-'));
+}
+
 // Summarizes the remaining tail of earlier sessions in the same Claude Code project folder, oldest
 // first. Fully processed, unchanged session logs are remembered by size and modification time.
 async function catchUp(ctx, currentSessionId, currentSourcePath) {
-  const folder = path.dirname(currentSourcePath);
+  return catchUpFolder(ctx, path.dirname(currentSourcePath), { exclude: currentSessionId, limit: catchUpLimit(ctx) });
+}
+
+async function catchUpCandidates(ctx, folder, { exclude, only } = {}) {
   let names;
   try {
     names = (await readdir(folder)).filter((name) => name.toLowerCase().endsWith('.jsonl'));
   } catch (error) {
-    if (error?.code === 'ENOENT') return { processed: 0 };
+    if (error?.code === 'ENOENT') return undefined;
     throw sourceFailure('catch-up-list', 'list', undefined, error);
   }
   const now = ctx.clock().getTime();
@@ -631,7 +654,7 @@ async function catchUp(ctx, currentSessionId, currentSourcePath) {
   const candidates = [];
   for (const name of names) {
     const sessionId = name.slice(0, -'.jsonl'.length);
-    if (sessionId === currentSessionId || !validSessionId(sessionId)) continue;
+    if (sessionId === exclude || !validSessionId(sessionId) || (only && !only.has(sessionId))) continue;
     const sourcePath = path.join(folder, name);
     let info;
     try {
@@ -645,11 +668,18 @@ async function catchUp(ctx, currentSessionId, currentSourcePath) {
     candidates.push({ sessionId, sourcePath, size: info.size, mtimeMs: info.mtimeMs });
   }
   candidates.sort((left, right) => left.mtimeMs - right.mtimeMs);
+  return candidates;
+}
+
+async function catchUpFolder(ctx, folder, { exclude, only, limit = CATCH_UP_SESSIONS_PER_RUN } = {}) {
+  const candidates = await catchUpCandidates(ctx, folder, { exclude, only });
+  if (candidates === undefined) return { processed: 0 };
   let processed = 0;
   let pendingCode;
   const updates = {};
+  const sessions = [];
   for (const candidate of candidates) {
-    if (processed >= CATCH_UP_SESSIONS_PER_RUN) break;
+    if (processed >= limit) break;
     const records = await readSessionRecords(candidate.sourcePath);
     const messages = normalizeSessionRecords(records);
     if (continuedElsewhere(records) || messages.every((message) => !message.role)) {
@@ -657,8 +687,12 @@ async function catchUp(ctx, currentSessionId, currentSourcePath) {
       continue;
     }
     const result = await processSession(ctx, candidate.sessionId, candidate.sourcePath, true, records);
-    if (result.busy) continue;
+    if (result.busy) {
+      sessions.push({ sessionId: candidate.sessionId, outcome: 'busy' });
+      continue;
+    }
     processed += 1;
+    sessions.push({ sessionId: candidate.sessionId, outcome: result.pending ? 'pending' : 'complete', summarized: result.summarized ?? 0 });
     pendingCode = pendingCode ?? result.pendingCode;
     updates[candidate.sessionId] = { size: candidate.size, mtimeMs: candidate.mtimeMs, complete: !result.pending };
   }
@@ -670,7 +704,7 @@ async function catchUp(ctx, currentSessionId, currentSourcePath) {
       });
     });
   }
-  return { processed, pending: candidates.length > processed, pendingCode };
+  return { processed, pending: candidates.length > processed, pendingCode, sessions, remaining: candidates.filter((item) => updates[item.sessionId]?.complete !== true).length };
 }
 
 // --- Entry points ----------------------------------------------------------------------------------
@@ -730,12 +764,17 @@ export async function handleHook(root, input, options = {}) {
       await recordOutcome(root, runtime, clock, 'session-start', { status: 'healthy', code: 'READY' });
     }
     const notice = await runtime.compileNotice(ctx);
-    const memory = await runtime.boundedMemory(ctx, CONTINUITY_FILES, CONTINUITY_CHARACTERS, CONTINUITY_FILE_CHARACTERS);
+    // Scheduled-doctor and unsaved-correction notices are claimed once and take their length from
+    // the continuity budget, so the injected total stays bounded.
+    const notices = typeof runtime.sessionStartNotices === 'function' ? await runtime.sessionStartNotices(ctx) : { context: '', message: '' };
+    const memoryBudget = CONTINUITY_CHARACTERS - (notices.context ? notices.context.length + 2 : 0);
+    const memory = await runtime.boundedMemory(ctx, CONTINUITY_FILES, memoryBudget, CONTINUITY_FILE_CHARACTERS);
     // The reply language from .brain/config.json (`language`, English when absent) is always named.
-    const context = [runtime.replyLanguageLine(ctx.config), notice.context, memory].filter(Boolean).join('\n\n');
+    const context = [runtime.replyLanguageLine(ctx.config), notice.context, notices.context, memory].filter(Boolean).join('\n\n');
+    const systemMessage = [notice.message, notices.message].filter(Boolean).join(' ');
     return JSON.stringify({
-      // A compile warning is also shown to the user directly, independent of the model.
-      ...(notice.message ? { systemMessage: notice.message } : {}),
+      // A compile warning or scheduled-doctor notice is also shown to the user directly.
+      ...(systemMessage ? { systemMessage } : {}),
       hookSpecificOutput: {
         hookEventName: 'SessionStart',
         additionalContext: `FirstBrain generated continuity context (bounded; never a raw transcript):\n\n${context}`,
@@ -794,6 +833,49 @@ export async function compileCommand(root, options = {}) {
     if (!runtime) return `FirstBrain handled this compile request through its validated runtime: failed (${result.reason}). Do not edit memory or knowledge files directly.`;
   }
   return runtime.compileResultLine(result);
+}
+
+// `brain-claude.mjs backfill`: summarizes earlier sessions of this vault's Claude Code project folder
+// that no catch-up has finished yet (the ones doctor's `Unsummarized sessions` row lists), through the
+// same catch-up path a session start uses, in the foreground. `list: true` only lists them (no model
+// call). `sessions` restricts it to the given session IDs; `limit` bounds one run.
+export async function backfillCommand(root, options = {}) {
+  const clock = options.clock ?? (() => new Date());
+  const runtime = await loadRuntime(root);
+  if (await exists(path.join(root, UPDATE_PENDING_FILE))) return { lines: ['BACKFILL: SKIPPED reason=update-pending'], exitCode: 1 };
+  const ctx = await createContext(root, runtime, options);
+  if (ctx.config.harnesses.claudeCode.enabled !== true) return { lines: ['BACKFILL: SKIPPED reason=harness-disabled'], exitCode: 1 };
+  const folder = options.folder ?? claudeProjectFolder(root);
+  const only = options.sessions?.length ? new Set(options.sessions) : undefined;
+  if (only && [...only].some((id) => !validSessionId(id))) return { lines: ['BACKFILL: FAILED reason=invalid-session-id'], exitCode: 2 };
+  const limit = Math.min(BACKFILL_MAXIMUM_SESSIONS, Number.isInteger(options.limit) && options.limit >= 1 ? options.limit : BACKFILL_SESSIONS);
+  const candidates = (await catchUpCandidates(ctx, folder, { only })) ?? [];
+  if (options.list) {
+    const now = ctx.clock().getTime();
+    return {
+      lines: [
+        `BACKFILL: ${candidates.length} session(s) not yet confirmed as summarized in ${folder}`,
+        ...candidates.map((item) => `- ${item.sessionId} (${new Date(item.mtimeMs).toISOString().slice(0, 10)}, ${Math.max(0, 30 - Math.floor((now - item.mtimeMs) / 86_400_000))} day(s) before the 30-day cleanup)`),
+      ],
+      exitCode: 0,
+    };
+  }
+  try {
+    const result = await catchUpFolder(ctx, folder, { only, limit });
+    await recordOutcome(root, runtime, clock, 'backfill', result.pendingCode ? { status: 'pending', code: result.pendingCode } : { status: 'healthy', code: 'READY' });
+    const sessions = result.sessions ?? [];
+    return {
+      lines: [
+        `BACKFILL: processed=${result.processed} remaining=${result.remaining ?? 0}${result.pendingCode ? ` pending=${result.pendingCode}` : ''}`,
+        ...sessions.map((item) => `- ${item.sessionId} ${item.outcome}${item.summarized ? ` summaries=${item.summarized}` : ''}`),
+      ],
+      exitCode: 0,
+    };
+  } catch (error) {
+    const safe = isBrainError(error) ? error : new BrainError('PLUGIN_COMPATIBILITY_FAILURE', 'backfill');
+    await recordOutcome(root, runtime, clock, 'backfill', { error: safe });
+    return { lines: [`BACKFILL: FAILED code=${safe.code} stage=${safe.stage}`], exitCode: 1 };
+  }
 }
 
 // Read-only self-check used by the doctor: markers, accepted configuration, managed Claude file

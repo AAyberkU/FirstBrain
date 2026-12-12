@@ -163,6 +163,32 @@ health record is reported as a warning rather than a failure. For the Claude Cod
 Absence, staleness, pending/degraded health, a wrong Kilo version, or a missing model reference is an
 unhealthy result. Pre-restart `install.mjs --mode verify` does not replace this operational check.
 
+The maintenance rows `Rules file size`, `Instruction links`, `Inbox note age`, `Unreadable notes`,
+`Unsummarized sessions`, and `Scheduled doctor` are warnings only and never fail the verdict; their
+thresholds are the optional `maintenance` block of `.brain/config.json` (`docs/CONFIGURATION.md`).
+
+### Scheduled doctor (optional)
+
+A daily doctor run tells you about problems at the next Claude Code session start instead of waiting
+for you to run `/brain-doctor`:
+
+```sh
+node .brain/managed/scripts/brain-doctor.mjs --mode register-schedule [--time 09:00] [--dry-run]
+node .brain/managed/scripts/brain-doctor.mjs --mode unregister-schedule
+```
+
+On Windows this registers a per-user Task Scheduler task `\FirstBrain\FirstBrain doctor <id>` (runs
+while you are signed in, no stored password or elevation, a missed run starts when the computer is next
+available) whose action is `conhost.exe --headless node brain-doctor.mjs --mode scheduled` in the
+vault, so no console window opens. `--dry-run` prints the PowerShell registration instead. On macOS the
+command prints a launchd agent (`~/Library/LaunchAgents/dev.firstbrain.doctor.<id>.plist` with a
+`StartCalendarInterval`), and on Linux a crontab line (or use a systemd user timer with
+`Persistent=true`); install those by hand. `--mode scheduled` runs Verify without output, stores the
+check names and statuses of FAIL and WARN rows (the routine `Working tree status` excluded) in
+`.brain/runtime/state/doctor-scheduled.json`, and writes a one-shot notice that the next session start
+claims: shown once, repeated weekly while the same problems last, reported at once when they change,
+and followed by one recovery notice when they are fixed.
+
 ## 7. Claude Code
 
 Claude Code is the primary harness (supported since release 0.4.0); Kilo support is an experimental
@@ -219,8 +245,12 @@ same single result line as Kilo, and never creates a checkpoint.
 Summaries and compilation run automatically in detached background workers started by the hooks:
 after a response once at least `summaryMinCharacters` (default 6,000) new eligible characters exist,
 and unconditionally at session end and before compaction. `SessionStart` injects bounded generated
-continuity and catches up earlier sessions from the last 30 days, at most 3 per run. The hooks never
-block the session and always exit 0. Claude Code session logs are read transiently and are never
+continuity and catches up earlier sessions from the last 30 days, at most 3 per run
+(`maintenance.catchUpSessionsPerRun`). Doctor's `Unsummarized sessions` row lists session logs that
+have neither a summary cursor nor a catch-up record, with the days left before Claude Code's cleanup
+deletes them; `node .brain/runtime/claude/brain-claude.mjs backfill --list` lists the sessions catch-up
+has not confirmed, and `backfill [--limit N] [--session <id>]...` summarizes them in the foreground
+through the same summarizer (default 10 per run). The hooks never block the session and always exit 0. Claude Code session logs are read transiently and are never
 copied into the vault. Compilation and the automatic checkpoint follow `.brain/config.json`.
 See `docs/ARCHITECTURE.md` for the full flow.
 

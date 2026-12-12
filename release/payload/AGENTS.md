@@ -32,6 +32,11 @@ harness's delegation tool.
 - Write explicit durable facts directly: user facts to `memory/profile.md`, corrections and stable
   working preferences to `memory/rules.md`, person facts to `people/<Name>.md` outside its generated
   block, and repository facts to the project note. Replace or remove a superseded rule.
+- Write each new rule where it belongs. `memory/rules.md` is loaded into every session, so it keeps
+  only rules that always apply; a rule for one topic or project goes to that topic or project note,
+  with a one-line pointer in `memory/rules.md`. Doctor warns when `memory/rules.md` grows too large.
+- When session context lists possible unsaved corrections, check whether each is already saved and
+  ask the user before saving it; never save a rule unasked.
 - Never store raw transcripts, message arrays, or hidden reasoning. Never store credentials, tokens,
   passwords, private keys, or API keys unless `.brain/config.json` sets `secrets.mode` to `vault`;
   then keep each one the user mentions in `secrets/<service>.md` (frontmatter `sensitivity: secret`,

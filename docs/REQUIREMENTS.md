@@ -240,6 +240,16 @@
   duplicate person in the batch) never fails the batch: it alone is dropped and reported, and the
   rest of the batch, including the ledger, persists. Invalid knowledge operations still fail it.
   Doctor fails on malformed or duplicated person and index markers.
+- Rule candidates (corrections and lasting preferences the user stated) are recorded only in the
+  daily entry and offered once at a later session start while `memory/rules.md` is unchanged; the
+  agent asks the user before saving one, and automation never writes `memory/rules.md`.
+- Session-start notices (scheduled doctor, rule candidates) share the 9,000-character continuity
+  budget; a doctor notice is shown to exactly one session start and repeated at most weekly while the
+  same problems last.
+- Maintenance doctor rows (rules size, instruction links, inbox age, unreadable notes, unsummarized
+  sessions, scheduled doctor) are read-only warnings and never change the verdict. The scheduled
+  doctor writes only its own runtime state files and is registered by the user, never by the
+  installer or the updater.
 
 ## Git and synchronization
 

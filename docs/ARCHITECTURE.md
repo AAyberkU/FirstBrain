@@ -295,6 +295,15 @@ every changed or retired note; retirement of every created slug); it is refused 
 would no longer be recorded anywhere afterwards. Restored notes carry the undo date as `updated`, and
 recreated index links are appended at the end of the list.
 
+A summary may carry up to five `ruleCandidates` (one line each, at most 300 characters): corrections
+of how the assistant works or lasting preferences the user stated, which the chunk does not show as
+already saved. The field is optional in the validated summary, so earlier entries, thread-review
+entries, and model output without it stay valid; the Claude Code output schema requires it. A daily
+entry writes a `### Rule candidates` section between `### People` and `### Thread updates` only when
+the list is not empty, so every other entry keeps its exact earlier bytes. After a summary job persists
+such entries, `.brain/runtime/state/rule-candidates.json` indexes them (see the session-start notices);
+nothing ever writes `memory/rules.md`.
+
 Generated daily entries have matched begin/end delimiters carrying event ID and source digest.
 The complete serialized entry, including those delimiters and provenance fields, must fit the
 48,000-character per-entry summary limit before persistence. An over-limit model result writes neither
@@ -399,6 +408,15 @@ detached background workers started by the hooks.
   A stalled compilation or an oversized concept catalog adds a short `## Brain compile warning` ahead of
   the continuity and a direct `systemMessage` to the user; the Kilo plugin adds the same warning to its
   injected memory context.
+  A `## Brain notices` section follows when there is a scheduled-doctor notice (also sent as a
+  `systemMessage`) or pending rule candidates; its length is subtracted from the 9,000-character
+  continuity budget, so the injected total does not grow. The doctor notice is a one-shot file the
+  session start claims under the `doctor-notice` lock by renaming it (only one concurrent session can win), then records what it
+  showed in `doctor-notice-shown.json`. Rule candidates are pending while `memory/rules.md` has
+  exactly the content (SHA-256) it had when they were recorded, for at most 14 days, and only until
+  shown once; the line (at most about 700 characters) quotes them from their daily entries and tells
+  the agent to check `memory/rules.md` and ask the user before saving any. The Kilo plugin does not
+  show these notices yet.
   The continuity is the generated session list of `memory/recent-sessions.md` (whole sessions, newest
   first), then the active threads of `memory/threads.md` ordered by their latest
   open/update in `memory/daily/` (newest first). A thread untouched for 14 or more local days is
@@ -411,9 +429,13 @@ detached background workers started by the hooks.
   (default 6,000) new eligible characters exist after the session cursor. `PreCompact` and
   `SessionEnd` start a flush worker that has no threshold.
 - Catch-up processes earlier session logs in the same Claude Code project folder from the last 30
-  days, oldest first, at most 3 per run. It skips logs that contain a `continued-in` record and logs
-  without conversation, and remembers fully processed, unchanged logs (by size and modification
-  time) in `.brain/runtime/state/claude-sessions.json`.
+  days, oldest first, at most `maintenance.catchUpSessionsPerRun` (default 3) per run. It skips logs
+  that contain a `continued-in` record and logs without conversation, and remembers fully processed,
+  unchanged logs (by size and modification time) in `.brain/runtime/state/claude-sessions.json`.
+  `brain-claude.mjs backfill` runs the same catch-up in the foreground for the vault's project folder
+  (`<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<vault path with every non-alphanumeric character
+  replaced by ->`), including sessions a session start skips as current, default 10 and at most 100
+  per run, optionally restricted to `--session` IDs; `--list` only lists them.
 - A Stop or catch-up worker takes the per-session lock without waiting; contention returns a busy
   result and the remaining conversation is picked up by a later hook. A flush worker (`PreCompact`
   or `SessionEnd`) waits for the lock instead, because the same session's Stop worker may still be
@@ -559,3 +581,37 @@ Doctor accepts `--harness auto|kilo|claude-code` (`auto` selects Claude Code whe
 checks run only when Kilo is enabled, and the inactive harness's stale health record is reported as a
 warning. For Claude Code, doctor adds the adapter self-check above, the adapter health record, and a
 warning-only check that independent workspace repositories are covered by root-wide search.
+
+### Maintenance rows and the scheduled doctor
+
+Six doctor rows are read-only and warning-only, so they never change the verdict:
+
+- `Rules file size`: `memory/rules.md` above `maintenance.rulesWarnBytes` (default 20 KB).
+- `Instruction links`: in-vault references in `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`,
+  `memory/rules.md`, and `.claude/skills/*/SKILL.md` that do not resolve: `@path` imports of the
+  CLAUDE files, Obsidian wikilinks (by path, or by file name anywhere outside `workspace/`), Markdown
+  links (relative to the file, then the vault root), and backticked paths. A backticked span is checked
+  only when it is one token or a command line of a known runner (`node`, `python`, ...), and a token
+  only when it is a vault-root instruction file, starts with a portable or package folder, or is an
+  absolute path inside the vault; placeholders and globs (`<`, `*`, `{`, `$`, `...`), runtime state,
+  the optional `CLAUDE.local.md`, `.claude/settings.local.json`, and `secrets/`, URLs, fenced code, and
+  HTML comments are skipped.
+- `Inbox note age`: inbox notes older than `maintenance.inboxMaxAgeDays` (default 30), dated by
+  frontmatter `created`/`date` or a leading file-name date, never by modification time.
+- `Unreadable notes`: Markdown in the twelve portable folders and the vault root with invalid UTF-8, a
+  NUL byte, Git merge conflict markers, unclosed or malformed frontmatter, and sync-conflict copies
+  (Syncthing, "conflicted copy" names) of any file. `workspace/` and `secrets/` are never read.
+- `Unsummarized sessions` (Claude Code enabled): session logs of the vault's project folder younger
+  than Claude Code's `cleanupPeriodDays` (user settings, default 30) that have neither a summary cursor
+  nor a catch-up record, with the days left before deletion; logs changed in the last hour are
+  skipped as running. It reads file names, sizes, and times and the two state files, never a log.
+- `Scheduled doctor`: the time and problem count of the last scheduled run, a warning when it is more
+  than three days old, and a pass when no schedule was ever set up.
+
+`brain-doctor.mjs --mode scheduled` is the non-interactive runner for the OS scheduler (`--mode
+register-schedule` creates the per-user Windows task or prints the launchd or cron equivalent). It runs
+Verify, writes `doctor-scheduled.json` (no detail text), and maintains the one-shot
+`doctor-notice.json`: a problem notice when FAIL or WARN rows other than `Working tree status` exist and
+the same set was not shown in the last 7 days, a recovery notice after a shown problem notice once the
+run is clean, and none otherwise (a pending notice that no longer applies is removed). It writes only
+those runtime state files and exits 0 whenever it could run.

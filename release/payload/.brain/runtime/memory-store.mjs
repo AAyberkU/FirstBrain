@@ -102,11 +102,30 @@ function summaryBody(summary) {
     '',
     bullets(summary.people),
     '',
+    // Written only when the summarizer reported a rule candidate, so every other entry keeps its
+    // exact earlier bytes.
+    ...(summary.ruleCandidates?.length ? [RULE_CANDIDATES_HEADING, '', bullets(summary.ruleCandidates), ''] : []),
     '### Thread updates',
     '',
     updateBullets(summary.threadUpdates),
     '',
   ].join('\n');
+}
+
+export const RULE_CANDIDATES_HEADING = '### Rule candidates';
+
+// The rule candidates of one parsed daily entry body (see summaryBody): the list items between the
+// `### Rule candidates` heading and the `### Thread updates` heading that follows it. An entry
+// without the section has none.
+export function summaryEntryRuleCandidates(body) {
+  const lines = String(body).split(/\r?\n/u);
+  const threadsAt = lastIndexBefore(lines, '### Thread updates', lines.length);
+  const at = lastIndexBefore(lines, RULE_CANDIDATES_HEADING, threadsAt < 0 ? lines.length : threadsAt);
+  if (at < 0) return [];
+  return lines.slice(at + 1, threadsAt < 0 ? lines.length : threadsAt)
+    .filter((line) => line.startsWith('- ') && line.trim() !== '- None recorded')
+    .map((line) => line.slice(2).trim())
+    .filter(Boolean);
 }
 
 function summaryEntry(summary) {

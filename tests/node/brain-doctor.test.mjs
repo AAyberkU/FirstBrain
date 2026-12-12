@@ -71,7 +71,11 @@ test('a finalized fixture vault is healthy and the doctor changes nothing', () =
     'Baseline contains version marker', 'Working tree status', 'Runtime-state transcript hygiene', 'Processed-daily ledger',
     'Legacy identity markers', 'Compile freshness', 'Compile catalog size', 'Generated content and staged-checkpoint privacy', 'Generated person blocks',
     'Automatic checkpoint limit', 'Automatic checkpoint status', 'Backup push status',
+    'Rules file size', 'Instruction links', 'Inbox note age', 'Unreadable notes', 'Unsummarized sessions', 'Scheduled doctor',
   ]);
+  for (const check of ['Rules file size', 'Instruction links', 'Inbox note age', 'Unreadable notes', 'Unsummarized sessions', 'Scheduled doctor']) {
+    assert.equal(doctorRow(result.stdout, check).status, 'PASS', check);
+  }
   assert.match(doctorRow(result.stdout, 'Claude Code adapter').detail, new RegExp(`^CLAUDE ADAPTER: READY version=${PACKAGE_VERSION.replaceAll('.', '\\.')} claude=2\\.1\\.285`, 'u'));
   assert.equal(doctorRow(result.stdout, 'Claude adapter health').status, 'WARN');
 });
@@ -99,7 +103,7 @@ test('Plan and Integrity modes, flag forms, and argument errors', () => {
   assert.equal(unknown.stderr, 'Unknown argument: --bogus\n');
   const invalid = runDoctor(root, ['--mode', 'later'], env);
   assert.equal(invalid.exitCode, 1);
-  assert.equal(invalid.stderr, "Invalid --mode value 'later'; expected plan, verify, or integrity.\n");
+  assert.equal(invalid.stderr, "Invalid --mode value 'later'; expected plan, verify, integrity, scheduled, register-schedule, or unregister-schedule.\n");
   const missing = runDoctor(root, ['--harness'], env);
   assert.equal(missing.stderr, 'Missing a value for --harness.\n');
   // The entry loads the core of the vault in the current directory.

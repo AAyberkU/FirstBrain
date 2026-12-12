@@ -1,8 +1,9 @@
 // The shared helpers of the doctor and the checkpoint. Function names and messages are kept from the
 // 0.4.x doctor because they are doctor detail text, checkpoint errors, and test contracts.
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   assertLegalPathCharacters,
@@ -618,6 +619,26 @@ export function testBrainLanguage(value) {
   return typeof value === 'string' && value.length <= 64 && BRAIN_LANGUAGE_PATTERN.test(value) && !/ {2}/u.test(value);
 }
 
+// Optional `maintenance` block (the same rule and text as isValidMaintenanceConfig and
+// MAINTENANCE_REQUIREMENT in lib/validate.mjs, kept here so the doctor never loads that module).
+export const BRAIN_MAINTENANCE_DEFAULTS = Object.freeze({ rulesWarnBytes: 20_480, inboxMaxAgeDays: 30, catchUpSessionsPerRun: 3 });
+const BRAIN_MAINTENANCE_RANGES = Object.freeze({ rulesWarnBytes: [1_024, 10_485_760], inboxMaxAgeDays: [1, 3_650], catchUpSessionsPerRun: [1, 50] });
+export const BRAIN_MAINTENANCE_REQUIREMENT = 'maintenance must be absent or contain only rulesWarnBytes (1024-10485760), inboxMaxAgeDays (1-3650), and catchUpSessionsPerRun (1-50) as integers';
+
+export function testBrainMaintenanceConfiguration(value) {
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).every(([key, item]) => Object.hasOwn(BRAIN_MAINTENANCE_RANGES, key)
+    && Number.isInteger(item) && item >= BRAIN_MAINTENANCE_RANGES[key][0] && item <= BRAIN_MAINTENANCE_RANGES[key][1]);
+}
+
+// The effective maintenance settings; an absent or invalid block (reported by Accepted configuration)
+// uses the defaults.
+export function getBrainMaintenanceSettings(config) {
+  const property = config === null || config === undefined || !isPlainObject(config) ? null : psProperty(config, 'maintenance');
+  if (!property || !testBrainMaintenanceConfiguration(property.value)) return { ...BRAIN_MAINTENANCE_DEFAULTS };
+  return { ...BRAIN_MAINTENANCE_DEFAULTS, ...property.value };
+}
+
 // Test-BrainAcceptedConfiguration. StrictMode property access is part of the contract: a missing
 // section throws its strict-property message instead of returning a failure list.
 export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0') {
@@ -661,6 +682,8 @@ export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0'
   }
   const language = psProperty(config, 'language');
   if (language && !testBrainLanguage(language.value)) failures.push(BRAIN_LANGUAGE_REQUIREMENT);
+  const maintenance = psProperty(config, 'maintenance');
+  if (maintenance && !testBrainMaintenanceConfiguration(maintenance.value)) failures.push(BRAIN_MAINTENANCE_REQUIREMENT);
   for (const name of BRAIN_PATHS) {
     if (psNe(psString(g('paths', name)), name)) { failures.push('v1 path mappings must be fixed'); break; }
   }
@@ -1008,4 +1031,414 @@ export function getBrainGeneratedPeopleReport(root) {
 
 export function getBrainSha256(filePath) {
   return sha256File(filePath);
+}
+
+// --- Maintenance reports ----------------------------------------------------------------------------
+// Read-only inputs of the warning-only doctor rows `Rules file size`, `Instruction links`, `Inbox note
+// age`, `Unreadable notes`, and `Unsummarized sessions`. None of them writes, and none can fail the
+// verdict.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REPORT_MAXIMUM_FILE_BYTES = 25 * 1024 * 1024;
+
+function slashPath(root, file) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
+// Regular files below `directory` (symbolic links and junctions are not followed), skipping
+// directories whose name starts with a dot and the given directory names.
+function walkFiles(directory, skip = new Set()) {
+  const files = [];
+  for (const entry of readDirectorySorted(directory)) {
+    const full = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith('.') || skip.has(entry.name)) continue;
+      files.push(...walkFiles(full, skip));
+    } else if (entry.isFile()) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+export function formatBrainBytes(bytes) {
+  return `${String(bytes).replace(/\B(?=(\d{3})+(?!\d))/gu, ',')} bytes (${(bytes / 1024).toFixed(1)} KB)`;
+}
+
+// Rules file size: memory/rules.md is loaded into every session, so it should keep only the rules that
+// apply everywhere.
+export function getBrainRulesSizeReport(root, limitBytes) {
+  root = vaultRoot(root);
+  const file = vaultPath(root, 'memory/rules.md');
+  if (!isFile(file)) return { exists: false, bytes: 0, limitBytes, over: false };
+  const bytes = statSync(file).size;
+  return { exists: true, bytes, limitBytes, over: bytes > limitBytes };
+}
+
+// --- Instruction links ---
+
+const LINK_SOURCE_FILES = Object.freeze(['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', 'memory/rules.md']);
+// First segments that make a backticked token a vault path; other backticked text (commands, globs,
+// placeholders, external paths) is never checked.
+const VAULT_PATH_ROOTS = new Set(['inbox', 'projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge',
+  'archive', 'memory', 'templates', 'workspace', 'secrets', '.brain', '.claude', '.kilo']);
+const VAULT_ROOT_FILES = new Set(['AGENTS.md', 'CLAUDE.md']);
+// Paths that exist only at times (runtime state) or only when the user creates them (machine-local
+// files and the secrets vault folder itself) are never reported.
+const TRANSIENT_PATH = /^\.brain\/runtime\/state(?:\/|$)/u;
+const OPTIONAL_PATHS = new Set(['CLAUDE.local.md', '.claude/settings.local.json', 'secrets', 'secrets/']);
+const PLACEHOLDER = /[*?<>{}[\]$%|"'`\\^~]|\.\.\.|…/u;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
+const COMMAND_WORDS = new Set(['node', 'python', 'python3', 'py', 'bash', 'sh', 'pwsh', 'powershell', 'cat', 'cd', 'code', 'git', 'npx', 'deno', 'bun']);
+const INLINE_CODE = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/gu;
+const WIKILINK = /!?\[\[([^\]\r\n]+?)\]\]/gu;
+const MARKDOWN_LINK = /!?\[(?:[^\]\r\n]*)\]\(\s*(<[^>\r\n]+>|[^)\s]+)(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\)/gu;
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]+:/u;
+const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/u;
+
+function linkSourceFiles(root) {
+  const files = LINK_SOURCE_FILES.map((relative) => vaultPath(root, relative)).filter((file) => isFile(file));
+  const skills = vaultPath(root, '.claude/skills');
+  for (const entry of readDirectorySorted(skills)) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    const skill = path.join(skills, entry.name, 'SKILL.md');
+    if (isFile(skill)) files.push(skill);
+  }
+  return files;
+}
+
+// A vault-relative form of an absolute path inside the vault, '' for an outside path.
+function insideVaultRelative(root, value) {
+  const base = path.resolve(root);
+  const resolved = path.resolve(process.platform === 'win32' ? value : value.replaceAll('\\', '/'));
+  const relative = path.relative(base, resolved);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return '';
+  return relative.split(path.sep).join('/');
+}
+
+function existsUnder(base, relative) {
+  const candidate = path.resolve(base, relative);
+  if (relative.endsWith('/')) return isDirectory(candidate);
+  return entryExists(candidate);
+}
+
+// Backticked text that names a vault path: a vault-root file, or a path whose first segment is a
+// portable folder or a package folder, or an absolute path inside the vault. A trailing sentence
+// mark and a `:line` suffix are ignored.
+function backtickedVaultPath(root, token) {
+  let value = token.trim().replace(/[.,;:)]+$/u, '').replace(/:\d+(?::\d+)?$/u, '');
+  if (!value || /\s/u.test(value)) return '';
+  if (WINDOWS_ABSOLUTE.test(value) || (process.platform !== 'win32' && value.startsWith('/'))) {
+    value = insideVaultRelative(root, value);
+    if (!value) return '';
+  }
+  value = value.replace(/^\.\//u, '');
+  if (PLACEHOLDER.test(value) || value.includes('//') || OPTIONAL_PATHS.has(value)) return '';
+  if (VAULT_ROOT_FILES.has(value)) return value;
+  const first = value.split('/')[0];
+  if (!value.includes('/') || !VAULT_PATH_ROOTS.has(first)) return '';
+  if (TRANSIENT_PATH.test(value)) return '';
+  return value;
+}
+
+function lineWithoutComments(line) {
+  return line.replace(/<!--[\s\S]*?-->/gu, '');
+}
+
+let fileNameIndexCache = null;
+
+function vaultFileNameIndex(root) {
+  if (fileNameIndexCache?.root === root) return fileNameIndexCache.names;
+  const names = new Set();
+  for (const file of walkFiles(root, new Set(['workspace', 'node_modules']))) {
+    const name = path.basename(file).toLowerCase();
+    names.add(name);
+    if (name.endsWith('.md')) names.add(name.slice(0, -3));
+  }
+  fileNameIndexCache = { root, names };
+  return names;
+}
+
+function wikilinkExists(root, directory, target) {
+  const clean = target.replace(/\\/gu, '/').replace(/^\/+/u, '');
+  if (clean.includes('/')) {
+    for (const candidate of [clean, `${clean}.md`]) {
+      if (isFile(path.resolve(root, candidate)) || isFile(path.resolve(directory, candidate))) return true;
+    }
+    return false;
+  }
+  return vaultFileNameIndex(root).has(clean.toLowerCase());
+}
+
+function markdownLinkTarget(raw) {
+  let value = raw.startsWith('<') ? raw.slice(1, -1) : raw;
+  value = value.replace(/[#?].*$/u, '');
+  try { value = decodeURIComponent(value); } catch { /* keep the raw text */ }
+  return value;
+}
+
+// Broken in-vault references in the instruction files the agent loads: `@path` imports, Obsidian
+// wikilinks, Markdown links, and backticked vault paths. Fenced code blocks and HTML comments are
+// skipped; URLs, anchors, placeholders, globs, and paths outside the vault are never checked.
+export function getBrainInstructionLinkReport(root) {
+  root = vaultRoot(root);
+  fileNameIndexCache = null;
+  const broken = [];
+  let checked = 0;
+  const files = linkSourceFiles(root);
+  for (const file of files) {
+    const relativeFile = slashPath(root, file);
+    const directory = path.dirname(file);
+    const seen = new Set();
+    const report = (target) => {
+      if (seen.has(target)) return;
+      seen.add(target);
+      broken.push({ file: relativeFile, target });
+    };
+    let fence = null;
+    let inComment = false;
+    for (const rawLine of readAllTextLenient(file).split(/\r?\n/u)) {
+      const fenceMatch = FENCE.exec(rawLine);
+      if (fence) {
+        if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length && rawLine.trim() === fenceMatch[1]) fence = null;
+        continue;
+      }
+      if (fenceMatch) { fence = fenceMatch[1]; continue; }
+      let line = rawLine;
+      if (inComment) {
+        const end = line.indexOf('-->');
+        if (end < 0) continue;
+        line = line.slice(end + 3);
+        inComment = false;
+      }
+      line = lineWithoutComments(line);
+      const open = line.indexOf('<!--');
+      if (open >= 0) { line = line.slice(0, open); inComment = true; }
+      const importMatch = /^@(\S+)\s*$/u.exec(line.trim());
+      if (importMatch && /^CLAUDE(?:\.local)?\.md$/u.test(path.basename(file))) {
+        const target = importMatch[1];
+        if (!target.startsWith('~') && !URL_SCHEME.test(target.replace(WINDOWS_ABSOLUTE, ''))) {
+          checked += 1;
+          const absolute = WINDOWS_ABSOLUTE.test(target) || path.isAbsolute(target);
+          if (!(absolute ? entryExists(path.resolve(target)) : existsUnder(directory, target))) report(`@${target}`);
+        }
+        continue;
+      }
+      const code = [];
+      line = line.replace(INLINE_CODE, (whole, ticks, content) => { code.push(content); return ' '.repeat(whole.length); });
+      for (const content of code) {
+        // A span is a path when it is one token, or a command line of a known runner; spans of prose
+        // ("GitHub token → secrets/github.md") are examples, not references.
+        const tokens = content.trim().split(/\s+/u);
+        if (tokens.length > 1 && !COMMAND_WORDS.has(tokens[0].toLowerCase())) continue;
+        for (const token of tokens) {
+          const relative = backtickedVaultPath(root, token);
+          if (!relative) continue;
+          checked += 1;
+          if (!existsUnder(root, relative) && !existsUnder(directory, relative)) report(relative);
+        }
+      }
+      for (const match of line.matchAll(WIKILINK)) {
+        const target = match[1].split('|')[0].split('#')[0].split('^')[0].trim();
+        if (!target) continue;
+        checked += 1;
+        if (!wikilinkExists(root, directory, target)) report(`[[${target}]]`);
+      }
+      for (const match of line.matchAll(MARKDOWN_LINK)) {
+        const raw = match[1];
+        if (raw.startsWith('#') || (URL_SCHEME.test(raw) && !WINDOWS_ABSOLUTE.test(raw))) continue;
+        let target = markdownLinkTarget(raw);
+        if (!target) continue;
+        if (WINDOWS_ABSOLUTE.test(target) || path.isAbsolute(target)) {
+          const relative = insideVaultRelative(root, target);
+          if (!relative) continue;
+          target = relative;
+          checked += 1;
+          if (!existsUnder(root, target)) report(target);
+          continue;
+        }
+        checked += 1;
+        if (!existsUnder(directory, target) && !existsUnder(root, target)) report(target);
+      }
+    }
+  }
+  fileNameIndexCache = null;
+  return { files: files.length, checked, broken };
+}
+
+// --- Inbox note age ---
+
+const DATED_NAME = /^(\d{4})-(\d{2})-(\d{2})(?!\d)/u;
+const FRONTMATTER_DATE = /^(?:created|date)\s*:\s*["']?(\d{4})-(\d{2})-(\d{2})/u;
+
+function frontmatterLines(text) {
+  const content = text.replace(/^﻿/u, '');
+  if (!/^---\r?\n/u.test(content)) return null;
+  const lines = content.split(/\r?\n/u);
+  for (let index = 1; index < Math.min(lines.length, 500); index += 1) {
+    if (/^(?:---|\.\.\.)\s*$/u.test(lines[index])) return lines.slice(1, index);
+  }
+  return undefined;
+}
+
+function validCalendarDate(year, month, day) {
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+}
+
+// Inbox notes older than `maxAgeDays` local days. The age comes from the frontmatter `created` or
+// `date` value, else a leading YYYY-MM-DD in the file name; the modification time is never used, so
+// an edit or a sync does not hide an old capture. Notes without either date are only counted.
+export function getBrainInboxAgeReport(root, maxAgeDays, now = Date.now()) {
+  root = vaultRoot(root);
+  const inbox = vaultPath(root, 'inbox');
+  const today = new Date(now);
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const old = [];
+  let notes = 0;
+  let undated = 0;
+  for (const file of walkFiles(inbox)) {
+    const name = path.basename(file);
+    if (!name.toLowerCase().endsWith('.md') || name.toLowerCase() === '_index.md') continue;
+    notes += 1;
+    let date = null;
+    try {
+      const lines = statSync(file).size <= REPORT_MAXIMUM_FILE_BYTES ? frontmatterLines(readAllTextLenient(file)) : null;
+      for (const line of lines ?? []) {
+        const match = FRONTMATTER_DATE.exec(line);
+        if (match) { date = validCalendarDate(Number(match[1]), Number(match[2]), Number(match[3])); break; }
+      }
+    } catch { date = null; }
+    if (!date) {
+      const match = DATED_NAME.exec(name);
+      if (match) date = validCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    }
+    if (!date) { undated += 1; continue; }
+    const age = Math.round((todayStart - date.getTime()) / DAY_MS);
+    if (age > maxAgeDays) old.push({ path: slashPath(root, file), date: localDateText(date), ageDays: age });
+  }
+  old.sort((left, right) => right.ageDays - left.ageDays || (left.path < right.path ? -1 : 1));
+  return { notes, undated, maxAgeDays, old };
+}
+
+// --- Unreadable notes ---
+
+const PORTABLE_FOLDERS = ['inbox', 'projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge', 'archive', 'memory', 'templates'];
+// Conflict copies of Syncthing, Dropbox, Google Drive, OneDrive-style "conflicted copy" names, and
+// Obsidian Sync.
+const SYNC_CONFLICT_NAME = /\.sync-conflict-\d{8}-\d{6}|[ (]conflicted copy\b|\(conflict(?:ed)?(?: copy)?[ )]|\bconflicted copy \d{4}-\d{2}-\d{2}/iu;
+const FRONTMATTER_LINE = /^(?:\s*$|\s*#|\s+\S|-(?:\s|$)|["']?[^\s"'#:][^:]*["']?\s*:(?:\s|$))/u;
+
+function noteProblem(bytes) {
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return 'invalid UTF-8';
+  }
+  if (text.includes('\u0000')) return 'NUL byte';
+  if (/^<{7}(?: |$)/mu.test(text) && /^>{7}(?: |$)/mu.test(text)) return 'merge conflict markers';
+  const lines = frontmatterLines(text);
+  if (lines === undefined) return 'unclosed frontmatter';
+  if (lines) {
+    const bad = lines.findIndex((line) => !FRONTMATTER_LINE.test(line));
+    if (bad >= 0) return `malformed frontmatter line ${bad + 2}`;
+  }
+  return '';
+}
+
+// Markdown notes Obsidian or the agent cannot read reliably in the portable folders and the vault
+// root: invalid UTF-8, NUL bytes, Git merge conflict markers, unclosed or malformed frontmatter, and
+// sync-conflict copies of any file. workspace/ and secrets/ are never read.
+export function getBrainUnreadableNotesReport(root) {
+  root = vaultRoot(root);
+  const files = readDirectorySorted(root).filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md')).map((entry) => path.join(root, entry.name));
+  for (const folder of PORTABLE_FOLDERS) files.push(...walkFiles(vaultPath(root, folder)));
+  const problems = [];
+  let notes = 0;
+  for (const file of files) {
+    const relative = slashPath(root, file);
+    if (SYNC_CONFLICT_NAME.test(path.basename(file))) { problems.push({ path: relative, reason: 'sync-conflict copy' }); continue; }
+    if (!file.toLowerCase().endsWith('.md')) continue;
+    notes += 1;
+    let size;
+    try { size = statSync(file).size; } catch { problems.push({ path: relative, reason: 'unreadable' }); continue; }
+    if (size > REPORT_MAXIMUM_FILE_BYTES) continue;
+    let bytes;
+    try { bytes = readFileSync(file); } catch { problems.push({ path: relative, reason: 'unreadable' }); continue; }
+    const reason = noteProblem(bytes);
+    if (reason) problems.push({ path: relative, reason });
+  }
+  return { notes, problems };
+}
+
+// --- Unsummarized sessions ---
+
+const SESSION_LOG = /^([A-Za-z0-9._-]{8,128})\.jsonl$/u;
+const CLAUDE_CLEANUP_DAYS = 30;
+const ACTIVE_SESSION_MS = 60 * 60 * 1000;
+
+function claudeConfigDirectory(env, home) {
+  return typeof env.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim() ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home, '.claude');
+}
+
+// The Claude Code project folder of the vault (the rule of claudeProjectFolder in the adapter).
+export function getBrainClaudeProjectFolder(root, env = process.env, home = os.homedir()) {
+  return path.join(claudeConfigDirectory(env, home), 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/gu, '-'));
+}
+
+function claudeCleanupDays(env, home) {
+  try {
+    const value = JSON.parse(readFileSync(path.join(claudeConfigDirectory(env, home), 'settings.json'), 'utf8'))?.cleanupPeriodDays;
+    return Number.isInteger(value) && value >= 1 ? value : CLAUDE_CLEANUP_DAYS;
+  } catch {
+    return CLAUDE_CLEANUP_DAYS;
+  }
+}
+
+function stateSessions(root, relative, key) {
+  try {
+    const value = readBrainJson(vaultPath(root, relative));
+    const sessions = psGet(value, key);
+    return isPlainObject(sessions) ? sessions : {};
+  } catch {
+    return {};
+  }
+}
+
+// Claude Code session logs of this vault's project folder that are younger than the Claude Code
+// cleanup period (`cleanupPeriodDays` in the user settings, 30 by default) and have neither a
+// summary cursor nor a completed catch-up record, with the days left before Claude Code deletes them.
+// Logs changed within the last hour belong to running sessions and are skipped. Reads only file
+// names, sizes, and times plus the two runtime state files; never a log's content.
+export function getBrainUnsummarizedSessionsReport(root, { env = process.env, home = os.homedir(), now = Date.now(), folder } = {}) {
+  root = vaultRoot(root);
+  const projectFolder = folder ?? getBrainClaudeProjectFolder(root, env, home);
+  const cleanupDays = claudeCleanupDays(env, home);
+  if (!isDirectory(projectFolder)) return { folder: projectFolder, exists: false, cleanupDays, total: 0, active: 0, partial: 0, uncovered: [] };
+  const index = stateSessions(root, '.brain/runtime/state/claude-sessions.json', 'sessions');
+  const cursors = stateSessions(root, '.brain/runtime/state/plugin-cursors.json', 'sessions');
+  const uncovered = [];
+  let total = 0;
+  let active = 0;
+  let partial = 0;
+  for (const entry of readDirectorySorted(projectFolder)) {
+    const match = entry.isFile() ? SESSION_LOG.exec(entry.name) : null;
+    if (!match) continue;
+    let info;
+    try { info = statSync(path.join(projectFolder, entry.name)); } catch { continue; }
+    const age = now - info.mtimeMs;
+    if (age > cleanupDays * DAY_MS) continue;
+    total += 1;
+    if (age < ACTIVE_SESSION_MS) { active += 1; continue; }
+    const sessionId = match[1];
+    const known = index[sessionId];
+    if (isPlainObject(known) && known.complete === true && known.size === info.size && known.mtimeMs === info.mtimeMs) continue;
+    const sessionKey = createHash('sha256').update(`claude-session:${sessionId}`, 'utf8').digest('hex');
+    if (Object.hasOwn(cursors, sessionKey) || isPlainObject(known)) { partial += 1; continue; }
+    uncovered.push({ sessionId, modified: localDateText(new Date(info.mtimeMs)), daysLeft: Math.max(0, cleanupDays - Math.floor(age / DAY_MS)) });
+  }
+  uncovered.sort((left, right) => left.daysLeft - right.daysLeft || (left.sessionId < right.sessionId ? -1 : 1));
+  return { folder: projectFolder, exists: true, cleanupDays, total, active, partial, uncovered };
 }

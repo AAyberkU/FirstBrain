@@ -1,7 +1,8 @@
 // The doctor (Invoke-BrainDoctor and the managed integrity core). Row names, statuses, details, header
 // lines, the table layout, and the VERDICT lines are a contract kept from the 0.4.x doctor; tests, the
 // Kilo plugin, and the skills read them.
-import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   canonicalPath,
@@ -52,8 +53,15 @@ import {
   BRAIN_WORKSPACE_IGNORE_END,
   getBrainBackupPolicy,
   getBrainGeneratedPeopleReport,
+  formatBrainBytes,
   getBrainHarnessState,
+  getBrainInboxAgeReport,
+  getBrainInstructionLinkReport,
   getBrainLegacyIdentityReport,
+  getBrainMaintenanceSettings,
+  getBrainRulesSizeReport,
+  getBrainUnreadableNotesReport,
+  getBrainUnsummarizedSessionsReport,
   getBrainRemotePolicyState,
   getBrainSecretsMode,
   getBrainWorkspaceIgnorePlan,
@@ -62,6 +70,7 @@ import {
   listMarkdownFiles,
   readBrainJson,
   invokeBrainGit,
+  writeBrainJsonAtomic,
   testBrainAcceptedConfiguration,
   testBrainKiloProjectConfiguration,
 } from './brain-common.mjs';
@@ -126,6 +135,12 @@ export const DOCTOR_CHECK_NAMES = Object.freeze([
   'Generated person blocks',
   'Automatic checkpoint limit',
   'Automatic checkpoint status',
+  'Rules file size',
+  'Instruction links',
+  'Inbox note age',
+  'Unreadable notes',
+  'Unsummarized sessions',
+  'Scheduled doctor',
 ]);
 
 const MANIFEST_VERSION = new RegExp(`^${NET_DIGIT}+\\.${NET_DIGIT}+\\.${NET_DIGIT}+${NET_END}`, 'u');
@@ -269,8 +284,84 @@ const DAILY_NAME = new RegExp(`^${NET_DIGIT}{4}-${NET_DIGIT}{2}-${NET_DIGIT}{2}\
 const LOCAL_DATE = new RegExp(`^${NET_DIGIT}{4}-${NET_DIGIT}{2}-${NET_DIGIT}{2}${NET_END}`, 'iu');
 const DETAIL_PART = new RegExp(`^[A-Za-z0-9._-]{1,128}${NET_END}`, 'iu');
 
+function listText(items, limit, format) {
+  const shown = items.slice(0, limit).map(format).join('; ');
+  return items.length > limit ? `${shown}; and ${items.length - limit} more` : shown;
+}
+
+export const SCHEDULED_DOCTOR_STATE_RELATIVE = '.brain/runtime/state/doctor-scheduled.json';
+const SCHEDULED_STALE_DAYS = 3;
+
+// The warning-only maintenance rows (decisions: rules diet, doctor additions, scheduled doctor, and
+// unsummarized sessions). `options.env`, `options.home`, and `options.now` exist for tests.
+export function maintenanceRows(root, config, harnessState, options = {}) {
+  const rows = [];
+  const push = (check, status, detail) => rows.push({ check, status, detail });
+  const settings = getBrainMaintenanceSettings(config);
+  const now = options.now ?? Date.now();
+
+  try {
+    const rules = getBrainRulesSizeReport(root, settings.rulesWarnBytes);
+    const limit = `${Math.round(settings.rulesWarnBytes / 1024)} KB limit (maintenance.rulesWarnBytes ${settings.rulesWarnBytes})`;
+    if (!rules.exists) push('Rules file size', 'PASS', 'memory/rules.md does not exist.');
+    else if (rules.over) push('Rules file size', 'WARN', `memory/rules.md is ${formatBrainBytes(rules.bytes)}, above the ${limit}. It is loaded into every session: move topic- or project-specific rules to their topic or project note and leave a one-line pointer in memory/rules.md.`);
+    else push('Rules file size', 'PASS', `memory/rules.md is ${formatBrainBytes(rules.bytes)}, within the ${limit}.`);
+  } catch (error) { push('Rules file size', 'WARN', `memory/rules.md could not be measured: ${error.message}`); }
+
+  try {
+    const links = getBrainInstructionLinkReport(root);
+    if (links.broken.length === 0) push('Instruction links', 'PASS', `${links.checked} in-vault link(s) and path(s) in ${links.files} instruction file(s) resolve.`);
+    else push('Instruction links', 'WARN', `${links.broken.length} of ${links.checked} in-vault link(s) or path(s) in ${links.files} instruction file(s) do not resolve: ${listText(links.broken, 10, (item) => `${item.file} -> ${item.target}`)}.`);
+  } catch (error) { push('Instruction links', 'WARN', `Instruction links could not be evaluated: ${error.message}`); }
+
+  try {
+    const inbox = getBrainInboxAgeReport(root, settings.inboxMaxAgeDays, now);
+    const undated = inbox.undated > 0 ? ` ${inbox.undated} note(s) have no created/date frontmatter or dated file name.` : '';
+    if (inbox.old.length === 0) push('Inbox note age', 'PASS', `${inbox.notes} inbox note(s); none is older than ${inbox.maxAgeDays} days.${undated}`);
+    else push('Inbox note age', 'WARN', `${inbox.old.length} of ${inbox.notes} inbox note(s) are older than ${inbox.maxAgeDays} days (sort them into a folder or archive them): ${listText(inbox.old, 8, (item) => `${item.path} (${item.ageDays} days)`)}.${undated}`);
+  } catch (error) { push('Inbox note age', 'WARN', `Inbox note age could not be evaluated: ${error.message}`); }
+
+  try {
+    const notes = getBrainUnreadableNotesReport(root);
+    if (notes.problems.length === 0) push('Unreadable notes', 'PASS', `${notes.notes} Markdown note(s) in the portable folders are valid UTF-8 without conflict markers, broken frontmatter, or sync-conflict copies.`);
+    else push('Unreadable notes', 'WARN', `${notes.problems.length} file(s) need repair: ${listText(notes.problems, 10, (item) => `${item.path} (${item.reason})`)}.`);
+  } catch (error) { push('Unreadable notes', 'WARN', `Notes could not be inspected: ${error.message}`); }
+
+  if (!harnessState.claudeCodeEnabled) {
+    push('Unsummarized sessions', 'PASS', 'Not applicable: Claude Code harness disabled.');
+  } else {
+    try {
+      const sessions = getBrainUnsummarizedSessionsReport(root, { env: options.env ?? process.env, home: options.home, now });
+      if (!sessions.exists) {
+        push('Unsummarized sessions', 'PASS', `No Claude Code project folder exists for this vault yet (${sessions.folder}).`);
+      } else if (sessions.uncovered.length === 0) {
+        const partial = sessions.partial > 0 ? `; ${sessions.partial} more have a summary cursor and wait for catch-up to confirm them` : '';
+        push('Unsummarized sessions', 'PASS', `All ${sessions.total - sessions.active} finished session log(s) from the last ${sessions.cleanupDays} days have a summary cursor or a catch-up record${partial}.`);
+      } else {
+        push('Unsummarized sessions', 'WARN', `${sessions.uncovered.length} session log(s) from the last ${sessions.cleanupDays} days have no summary cursor and no catch-up record; Claude Code deletes logs after ${sessions.cleanupDays} days: ${listText(sessions.uncovered, 8, (item) => `${item.sessionId.slice(0, 8)} (${item.modified}, ${item.daysLeft} day(s) left)`)}. Session starts summarize ${settings.catchUpSessionsPerRun} per run; to catch up now run node .brain/runtime/claude/brain-claude.mjs backfill --list, then backfill.`);
+      }
+    } catch (error) { push('Unsummarized sessions', 'WARN', `Session logs could not be inspected: ${error.message}`); }
+  }
+
+  try {
+    const statePath = path.join(root, ...SCHEDULED_DOCTOR_STATE_RELATIVE.split('/'));
+    if (!isFile(statePath)) {
+      push('Scheduled doctor', 'PASS', 'No scheduled doctor run is recorded (optional; brain-doctor.mjs --mode register-schedule sets one up).');
+    } else {
+      const state = readBrainJson(statePath);
+      const at = doctorUtc(psGet(psGet(state, 'lastRun'), 'at'));
+      const problems = psGet(psGet(state, 'lastRun'), 'problems');
+      const count = Array.isArray(problems) ? problems.length : 0;
+      const when = localDateTimeText(new Date(at));
+      if (now - at > SCHEDULED_STALE_DAYS * 86_400_000) push('Scheduled doctor', 'WARN', `The last scheduled doctor run was at ${when}, more than ${SCHEDULED_STALE_DAYS} days ago; check the scheduled task.`);
+      else push('Scheduled doctor', 'PASS', `The last scheduled doctor run was at ${when} with ${count} problem row(s).`);
+    }
+  } catch (error) { push('Scheduled doctor', 'WARN', `Scheduled doctor state could not be read: ${error.message}`); }
+  return rows;
+}
+
 // Invoke-BrainDoctor. `write` receives each printed line (default: stdout).
-export async function invokeBrainDoctor({ targetRoot, mode = 'Verify', harness = 'Auto', write = (line) => process.stdout.write(`${line}\n`) } = {}) {
+export async function invokeBrainDoctor({ targetRoot, mode = 'Verify', harness = 'Auto', write = (line) => process.stdout.write(`${line}\n`), ...options } = {}) {
   const root = vaultRoot(canonicalPath(targetRoot));
   const agents = path.join(root, 'AGENTS.md');
   const configPath = path.join(root, '.brain', 'config.json');
@@ -783,6 +874,9 @@ export async function invokeBrainDoctor({ targetRoot, mode = 'Verify', harness =
     }
   } catch (error) { add('Backup push status', 'WARN', `Backup push status could not be evaluated: ${error.message}`); }
 
+  // Maintenance rows: read-only and warning-only, so they never change the verdict.
+  for (const item of maintenanceRows(root, config, harnessState, options)) add(item.check, item.status, item.detail);
+
   write('FirstBrain doctor verification');
   write(`Target: ${root}`);
   write(`Installed version: ${installedText}`);
@@ -793,4 +887,89 @@ export async function invokeBrainDoctor({ targetRoot, mode = 'Verify', harness =
   const healthy = results.every((item) => item.Status !== 'FAIL');
   write(healthy ? 'VERDICT: HEALTHY' : 'VERDICT: FAILED');
   return { healthy, mode: 'Verify', harness: harnessState, results, manifest, installedVersion: installedText, generatedAt: dotnetUtcNow() };
+}
+
+// --- Scheduled doctor ---------------------------------------------------------------------------------
+// `brain-doctor.mjs --mode scheduled` (run daily by the OS scheduler) runs Verify without a terminal,
+// records the result in doctor-scheduled.json (check names and statuses only, never detail text), and
+// writes a one-shot notice for the next Claude Code session start:
+// - a problem notice when FAIL or WARN rows (other than the routine `Working tree status`) exist and the
+//   same set was not shown within the last NOTICE_REPEAT_DAYS days (so a lasting problem is repeated
+//   weekly, and a new problem is reported at once);
+// - a recovery notice when a problem notice was the last one shown and the run is clean.
+// The session start claims the notice by renaming it (adapter side, automation.mjs) and records what it
+// showed in doctor-notice-shown.json. A pending notice that no longer applies is withdrawn.
+export const DOCTOR_NOTICE_RELATIVE = '.brain/runtime/state/doctor-notice.json';
+export const DOCTOR_NOTICE_SHOWN_RELATIVE = '.brain/runtime/state/doctor-notice-shown.json';
+const ROUTINE_ROWS = new Set(['Working tree status']);
+const NOTICE_REPEAT_DAYS = 7;
+const NOTICE_TEXT_CHARACTERS = 400;
+
+function statePath(root, relative) {
+  return path.join(root, ...relative.split('/'));
+}
+
+function readStateJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function problemNoticeText(date, problems) {
+  const head = `${date}: ${problems.length} problem row(s): `;
+  const tail = '. Run /brain-doctor for details.';
+  const names = problems.map((item) => `${item.check} ${item.status}`);
+  for (let shown = names.length; shown >= 1; shown -= 1) {
+    const text = `${head}${names.slice(0, shown).join(', ')}${shown < names.length ? ', …' : ''}${tail}`;
+    if (text.length <= NOTICE_TEXT_CHARACTERS) return text;
+  }
+  return `${date}: ${problems.length} problem row(s). Run /brain-doctor for details.`;
+}
+
+export function scheduledDoctorHarness(config) {
+  try {
+    if (config !== null && testBrainAcceptedConfiguration(config).length === 0) {
+      return psEq(psGetPath(config, 'harnesses', 'claudeCode', 'enabled'), true) ? 'ClaudeCode' : 'Kilo';
+    }
+  } catch { /* fall through */ }
+  return 'ClaudeCode';
+}
+
+export async function runScheduledDoctor({ targetRoot, now = () => Date.now(), harness, ...options } = {}) {
+  const root = vaultRoot(canonicalPath(targetRoot));
+  let config = null;
+  try { config = readBrainJson(path.join(root, '.brain', 'config.json')); } catch { config = null; }
+  const started = now();
+  let problems;
+  let healthy = false;
+  try {
+    const result = await invokeBrainDoctor({ targetRoot: root, mode: 'Verify', harness: harness ?? scheduledDoctorHarness(config), write: () => {}, ...options });
+    healthy = result.healthy;
+    problems = result.results
+      .filter((item) => (item.Status === 'FAIL' || item.Status === 'WARN') && !ROUTINE_ROWS.has(item.Check))
+      .map((item) => ({ check: item.Check, status: item.Status }));
+  } catch {
+    problems = [{ check: 'Doctor run', status: 'FAIL' }];
+  }
+  const finished = now();
+  const fingerprint = createHash('sha256').update(JSON.stringify(problems.map((item) => `${item.check}\u0000${item.status}`).sort()), 'utf8').digest('hex');
+  const at = new Date(finished).toISOString();
+  writeBrainJsonAtomic(statePath(root, SCHEDULED_DOCTOR_STATE_RELATIVE), {
+    schemaVersion: 1,
+    lastRun: { at, durationMs: Math.max(0, finished - started), healthy, problems, fingerprint },
+  });
+
+  const shown = readStateJson(statePath(root, DOCTOR_NOTICE_SHOWN_RELATIVE));
+  const shownAt = Date.parse(shown?.at ?? '');
+  const date = localDateText(new Date(finished));
+  let notice = null;
+  if (problems.length > 0) {
+    const recentlyShown = shown?.kind === 'problem' && shown?.fingerprint === fingerprint
+      && Number.isFinite(shownAt) && finished - shownAt < NOTICE_REPEAT_DAYS * 86_400_000;
+    if (!recentlyShown) notice = { kind: 'problem', text: problemNoticeText(date, problems) };
+  } else if (shown?.kind === 'problem') {
+    notice = { kind: 'recovery', text: `${date}: the problems reported earlier are fixed; the scheduled doctor found no problem row.` };
+  }
+  const noticePath = statePath(root, DOCTOR_NOTICE_RELATIVE);
+  if (notice) writeBrainJsonAtomic(noticePath, { schemaVersion: 1, ...notice, fingerprint, createdAt: at });
+  else rmSync(noticePath, { force: true });
+  return { healthy, problems, notice: notice?.kind ?? 'none', durationMs: Math.max(0, finished - started) };
 }

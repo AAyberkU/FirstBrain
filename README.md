@@ -161,7 +161,11 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
 - **Session continuity**: bounded context at session start, from recent sessions and active threads.
 - **Background summarization**: hooks start detached workers that never block or fail a session.
   Earlier sessions of the last 30 days that were never fully summarized are caught up in the
-  background, up to three per session start, oldest first.
+  background, up to three per session start (configurable), oldest first; `brain-claude.mjs
+  backfill` catches up the rest on request.
+- **Unsaved-correction notice**: the summarizer marks corrections and lasting preferences as rule
+  candidates. While `memory/rules.md` is unchanged, the next session start lists them once and the
+  agent asks whether to save them; nothing is written to the rules automatically.
 - **Threads**: open work tracked by stable IDs with explicit open, update, and resolve operations.
   The summarizer sees every active thread ID, so it updates existing work instead of duplicating it.
 - **Knowledge compilation**: a daily pass turns validated summaries into concept notes. Updates
@@ -174,7 +178,10 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   `/brain-compile`, and `/brain-checkpoint`. Compile never touches Git; checkpoint never calls a
   model.
 - **Doctor**: a read-only health check of hashes, configuration, ledgers, markers, adapter health,
-  compile freshness, and Git policy.
+  compile freshness, and Git policy, plus warning-only maintenance rows (rules file size, broken
+  instruction links, old inbox notes, unreadable notes, session logs about to expire unsummarized).
+  An optional daily scheduled run shows one notice at the next session start when something is
+  wrong, repeats it weekly while it lasts, and reports the recovery.
 - **Privacy defaults**: raw transcripts are never copied into the vault, and credential-shaped text
   in model output blocks persistence (or is redacted when you opt in to a local secrets folder).
 - **Bulk review tools**: `thread-review.mjs` and `knowledge-review.mjs` apply reviewed batches of

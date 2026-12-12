@@ -22,5 +22,10 @@ or failed. Red: a failed managed hash, a wrong version, a Brain-root remote othe
 `git.backup` remote (independent workspace remotes are allowed), or a failed adapter self-check. Transcript-shaped files under runtime state are always a failure; missing daily
 memory on a new vault is informational.
 
+The maintenance rows (`Rules file size`, `Instruction links`, `Inbox note age`, `Unreadable notes`,
+`Unsummarized sessions`, `Scheduled doctor`) are warnings, never failures; list each with its next
+action. For unsummarized sessions, offer `node .brain/runtime/claude/brain-claude.mjs backfill --list`
+and, only if the user agrees, `backfill` (it makes model calls).
+
 For each failure, give the evidence and the safest next action. This check is read-only: do not
 edit, reinstall, add a remote, commit, or delete state.

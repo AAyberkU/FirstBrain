@@ -99,6 +99,33 @@ results stay in English unless translation would change meaning. Runtime startup
 updater, and doctor validate the key; it is user-configurable, so edit it by hand to change the
 language (a new session picks it up).
 
+## Maintenance
+
+```json
+{
+  "maintenance": {
+    "rulesWarnBytes": 20480,
+    "inboxMaxAgeDays": 30,
+    "catchUpSessionsPerRun": 3
+  }
+}
+```
+
+The optional top-level `maintenance` block holds thresholds; the block and each property may be
+absent, and an absent property uses the default shown. Any other property, a non-integer, or a value
+outside its range fails the accepted contract (runtime startup, the installer and updater, and
+doctor validate it alike); the payload configuration omits the block, so existing configurations stay
+valid and Fast needs no data step.
+
+- `rulesWarnBytes` (1,024 through 10,485,760; default 20,480): doctor's `Rules file size` row warns
+  when `memory/rules.md` is larger. The file is loaded into every session, so topic- and
+  project-specific rules belong in their notes with a one-line pointer in `memory/rules.md`.
+- `inboxMaxAgeDays` (1 through 3,650; default 30): doctor's `Inbox note age` row lists inbox notes
+  older than this, dated by frontmatter `created` or `date`, else a leading `YYYY-MM-DD` in the file
+  name (never the modification time).
+- `catchUpSessionsPerRun` (1 through 50; default 3): earlier Claude Code sessions one session-start
+  catch-up summarizes.
+
 ## Scope and persistence
 
 `scope.work` and `scope.personal` are both true. `memory.candidateQueue` and
@@ -267,7 +294,11 @@ payload pass Verify.
 cursors and offsets, content-free retry/health metadata, child IDs awaiting cleanup, active or
 abandoned write-ahead transaction journals, the automatic-checkpoint date, and the Claude Code
 session index (`claude-sessions.json`, which records only per-session size, modification time, and a
-completion flag). It must never contain prompts, responses, transcripts, provider tokens, or API
+completion flag). It also holds the rule-candidate index (`rule-candidates.json`: event ID, date,
+time, the SHA-256 of `memory/rules.md` when recorded, a count, and when it was shown; the candidate
+text stays in the daily entry), the last scheduled doctor result (`doctor-scheduled.json`: time,
+duration, verdict, and the names and statuses of problem rows), and the one-shot doctor notice files
+(`doctor-notice.json`, `doctor-notice-shown.json`). It must never contain prompts, responses, transcripts, provider tokens, or API
 keys. A proven complete or rolled-back runtime transaction is removed immediately; active and pending
 recovery evidence is retained. Compile state also stores a content-free union of generated paths
 awaiting automatic checkpoint. Cursors, deduplication state, and compile state are shared by both

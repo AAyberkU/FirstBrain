@@ -4,6 +4,7 @@ export { assertNoReparsePath, assertRelativePath, isInside, PORTABLE_ROOTS, reso
 export { SECRET_REFERENCE, SECRETS_MODES, containsCredential, redactCredentials, secretsModeOf } from './lib/validate.mjs';
 export { DEFAULT_LANGUAGE, LANGUAGE_REQUIREMENT, isValidLanguage, replyLanguageLine, replyLanguageOf } from './lib/validate.mjs';
 export * as identity from './lib/identity.mjs';
+export { MAINTENANCE_DEFAULTS, MAINTENANCE_REQUIREMENT, isValidMaintenanceConfig, maintenanceSettings } from './lib/validate.mjs';
 export { BACKUP_CONFIG_REQUIREMENT, SUMMARY_LIMITS, assertAcceptedConfig, isSafeBackupRemoteName, isSafeBackupUrl, isValidBackupConfig, assertSafePersistentContent, assertSafePersistentText, fitSummaryToLimits, validateKnowledge, validateKnowledgeOperation, validateKnowledgeSlug, validatePerson, validatePersonName, validateSummary } from './lib/validate.mjs';
 export { BACKUP_STATE_FILE, backupPushArguments, backupPushFailureReason, checkRemotePolicy, createCheckpoint, planWorkspaceIgnoreBlock, pushBackup, syncWorkspaceIgnoreBlock } from './git-checkpoint.mjs';
 export {
@@ -34,6 +35,8 @@ export {
   parseStrictJsonText,
   pendingSourceCharacters,
   readCursor,
+  recordRuleCandidates,
+  sessionStartNotices,
   summarizeSession,
   summaryResult,
   summaryThreadContext,
@@ -73,7 +76,9 @@ export {
   recentSessionsContent,
   renderRecentSessions,
   serializedValidatedSummaryEntryCharacters,
+  RULE_CANDIDATES_HEADING,
   summaryEntryOutline,
+  summaryEntryRuleCandidates,
   summarySessionIdentity,
 } from './memory-store.mjs';
 export {

@@ -249,7 +249,12 @@ export const SUMMARY_LIMITS = Object.freeze({
   people: Object.freeze({ items: 100, text: 200 }),
   threadUpdates: Object.freeze({ items: 100, text: 1_000 }),
   tags: Object.freeze({ items: 50, text: 64 }),
+  ruleCandidates: Object.freeze({ items: 5, text: 300 }),
 });
+
+// Summary fields; `ruleCandidates` is optional (summaries written before it, thread-review entries,
+// and model output without it stay valid).
+const SUMMARY_KEYS = Object.freeze(['eventId', 'sourceDigest', 'date', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags']);
 
 function threadUpdates(value) {
   const limits = SUMMARY_LIMITS.threadUpdates;
@@ -278,7 +283,7 @@ export function validateSummary(input, options = {}) {
   if (!plainObject(input)) throw new TypeError('Summary must be a plain object.');
   const value = vaultInput(input, options);
   assertSafePersistentContent(value, '$', options);
-  exactKeys(value, ['eventId', 'sourceDigest', 'date', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags']);
+  exactKeys(value, Object.hasOwn(value, 'ruleCandidates') ? [...SUMMARY_KEYS, 'ruleCandidates'] : SUMMARY_KEYS);
   const result = {
     eventId: string(value.eventId, 'eventId', 1, 256, EVENT_ID),
     sourceDigest: string(value.sourceDigest, 'sourceDigest', 64, 64, DIGEST).toLowerCase(),
@@ -292,6 +297,16 @@ export function validateSummary(input, options = {}) {
     threadUpdates: threadUpdates(value.threadUpdates),
     tags: stringArray(value.tags, 'tags', SUMMARY_LIMITS.tags.items, SUMMARY_LIMITS.tags.text, TAG),
   };
+  // Rule candidates: lasting rules or corrections the user stated, one line each (the daily entry
+  // writes them as list items); blank items are dropped.
+  if (Object.hasOwn(value, 'ruleCandidates')) {
+    result.ruleCandidates = Object.freeze(stringArray(value.ruleCandidates, 'ruleCandidates', SUMMARY_LIMITS.ruleCandidates.items, SUMMARY_LIMITS.ruleCandidates.text)
+      .map((item, index) => {
+        if (/[\r\n]/u.test(item)) throw new Error(`ruleCandidates[${index}] must be one line.`);
+        return item.trim();
+      })
+      .filter(Boolean));
+  }
   const parsed = new Date(`${result.date}T00:00:00Z`);
   if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== result.date) {
     throw new Error('date is not a valid calendar date.');
@@ -368,7 +383,7 @@ export function fitSummaryToLimits(input, options = {}) {
   const fitted = { ...value };
   if ('title' in fitted) fitted.title = fitText(writtenLine(fitted.title), SUMMARY_LIMITS.title, options);
   if ('summary' in fitted) fitted.summary = fitText(fitted.summary, SUMMARY_LIMITS.summary, options);
-  for (const key of ['facts', 'decisions', 'projects', 'people']) {
+  for (const key of ['facts', 'decisions', 'projects', 'people', 'ruleCandidates']) {
     if (key in fitted) fitted[key] = fitList(fitted[key], SUMMARY_LIMITS[key], options);
   }
   // A shortened tag would break its format, so an over-long tag is dropped instead.
@@ -549,6 +564,34 @@ export function replyLanguageLine(config) {
   return `Reply language: ${language}. The main agent replies to the user in ${language} unless the user asks for another language.`;
 }
 
+// Optional top-level `maintenance` block: every property optional, each an integer in its range;
+// absent properties use MAINTENANCE_DEFAULTS. The same rule is in brain-common.mjs (doctor) and
+// scripts/lib/package-common.mjs (installer and updater).
+export const MAINTENANCE_DEFAULTS = Object.freeze({
+  rulesWarnBytes: 20_480,
+  inboxMaxAgeDays: 30,
+  catchUpSessionsPerRun: 3,
+});
+export const MAINTENANCE_RANGES = Object.freeze({
+  rulesWarnBytes: Object.freeze([1_024, 10_485_760]),
+  inboxMaxAgeDays: Object.freeze([1, 3_650]),
+  catchUpSessionsPerRun: Object.freeze([1, 50]),
+});
+export const MAINTENANCE_REQUIREMENT = 'maintenance must be absent or contain only rulesWarnBytes (1024-10485760), inboxMaxAgeDays (1-3650), and catchUpSessionsPerRun (1-50) as integers';
+
+export function isValidMaintenanceConfig(value) {
+  if (!plainObject(value)) return false;
+  return Object.entries(value).every(([key, item]) => Object.hasOwn(MAINTENANCE_RANGES, key)
+    && Number.isInteger(item) && item >= MAINTENANCE_RANGES[key][0] && item <= MAINTENANCE_RANGES[key][1]);
+}
+
+// The effective maintenance settings: configured values when the block is valid, defaults otherwise.
+export function maintenanceSettings(config) {
+  const block = config?.maintenance;
+  if (block === undefined || !isValidMaintenanceConfig(block)) return { ...MAINTENANCE_DEFAULTS };
+  return { ...MAINTENANCE_DEFAULTS, ...block };
+}
+
 export function assertAcceptedConfig(config) {
   if (!plainObject(config)) throw new TypeError('Configuration must be a JSON object.');
   const modelPattern = /^[A-Za-z0-9._~-]+\/\S+$/u;
@@ -594,6 +637,7 @@ export function assertAcceptedConfig(config) {
     [config.persona?.enabled === false, 'persona must be disabled'],
     [config.language === undefined || isValidLanguage(config.language), LANGUAGE_REQUIREMENT],
     [config.secrets === undefined || (exactKeys(config.secrets, ['mode']) && SECRETS_MODES.includes(config.secrets.mode)), 'secrets must be absent or contain only mode "block" or "vault"'],
+    [config.maintenance === undefined || isValidMaintenanceConfig(config.maintenance), MAINTENANCE_REQUIREMENT],
     [Object.keys(FIXED_PATHS).every((key) => config.paths?.[key] === FIXED_PATHS[key])
       && Object.keys(config.paths ?? {}).length === Object.keys(FIXED_PATHS).length, 'v1 path mappings must use the fixed portable folder names'],
   ];

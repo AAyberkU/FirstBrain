@@ -2,8 +2,8 @@
 // Adapters supply normalized conversation messages and a model invoker; everything else (bounded
 // chunking, strict summary/compile protocols, validation, persistence, the daily compile gate, and
 // the automatic checkpoint) is implemented once here on top of the runtime core.
-import { createHash } from 'node:crypto';
-import { access, readdir, readFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { access, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { CONTINUITY_MARKERS, findMarkedBlock, SUMMARY_ENTRY_BEGIN_SOURCE } from './lib/identity.mjs';
 
@@ -60,7 +60,8 @@ export const SUMMARY_SYSTEM = `You are the isolated FirstBrain summarizer. Retur
 +Keep the title under 200 characters and each fact and decision under 1,000 characters.
 +Never write a role word directly followed by a colon anywhere (user:, assistant:, AI:, model:, system:, human:, Q:, A:); write prose such as "The user wants …" or "the model is Opus".
 +Otherwise return exactly this shape:
-+{"kind":"summary","title":"concise non-personal heading","summary":"concise synthesized prose","facts":["..."],"decisions":["..."],"projects":["..."],"people":["Name — relation to the user — involvement and durable facts from this chunk"],"threadUpdates":[{"id":"stable-thread-id","operation":"open","text":"concise active thread"}],"tags":["portable-tag"]}
++{"kind":"summary","title":"concise non-personal heading","summary":"concise synthesized prose","facts":["..."],"decisions":["..."],"projects":["..."],"people":["Name — relation to the user — involvement and durable facts from this chunk"],"threadUpdates":[{"id":"stable-thread-id","operation":"open","text":"concise active thread"}],"tags":["portable-tag"],"ruleCandidates":["..."]}
++ruleCandidates lists at most 5 lasting working rules the user stated in this chunk: an explicit correction of how the assistant works or answers, or a stated lasting preference ("from now on", "always", "never", "I prefer"). Write each as one concise imperative rule under 300 characters on one line, in the user's language. Leave out one-off task instructions, preferences that only apply to the current task, and any rule the chunk shows was already saved to memory/rules.md or another note. Usually it is empty.
 +people lists only real humans the user named or discussed, one entry per person, each under 200 characters: "Name — relation to the user — what they are involved in and durable facts from this chunk". Write the name as the user gave it, keeping non-ASCII letters such as ç, ğ, ı, ö, ş, ü.
 +Include the relation only when the user explicitly stated it; otherwise write "Name — involvement and facts". Never infer, guess, or embellish a relation.
 +Never list AI agents, subagents, teammates, assistants, model names, bots, tools, accounts, or identifiers such as slot-46, rev-45, or a qa teammate in people.
@@ -354,7 +355,9 @@ export function summaryResult(value, metadata, runtime, maximumCharacters, optio
     exactKeys(value, ['kind'], 'summary-result');
     return { kind: 'no-content' };
   }
-  exactKeys(value, ['kind', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags'], 'summary-result');
+  const resultKeys = ['kind', 'title', 'summary', 'facts', 'decisions', 'projects', 'people', 'threadUpdates', 'tags'];
+  // ruleCandidates is optional: a model following an older prompt or schema may omit it.
+  exactKeys(value, Object.hasOwn(value ?? {}, 'ruleCandidates') ? [...resultKeys, 'ruleCandidates'] : resultKeys, 'summary-result');
   if (value.kind !== 'summary') throw new BrainError('SCHEMA_FAILURE', 'summary-result');
   try {
     // Over-long fields are shortened first (fitSummaryToLimits) so one long thread or fact cannot
@@ -371,6 +374,7 @@ export function summaryResult(value, metadata, runtime, maximumCharacters, optio
       people: value.people,
       threadUpdates: value.threadUpdates,
       tags: value.tags,
+      ...(Object.hasOwn(value, 'ruleCandidates') ? { ruleCandidates: value.ruleCandidates } : {}),
     }, options), options);
     runtime.assertValidatedSummaryEntryWithinLimit(summary, maximumCharacters, options);
     return {
@@ -1418,6 +1422,220 @@ export async function compileNotice(ctx) {
   }
 }
 
+// --- Session-start notices -------------------------------------------------------------------------
+// Two advisory lines the Claude Code SessionStart hook adds ahead of the continuity (their length is
+// taken from the continuity budget):
+// - Unsaved corrections. A summary may carry `ruleCandidates` (lasting rules or corrections the user
+//   stated). `.brain/runtime/state/rule-candidates.json` indexes the entries that have them (event ID,
+//   date, time, and the SHA-256 of memory/rules.md when they were recorded; no candidate text). A
+//   candidate is pending while memory/rules.md still has exactly that content, it is at most
+//   RULE_CANDIDATE_SHOW_DAYS old, and it was never shown; it is shown once, read from its daily entry.
+//   Nothing is ever written to memory/rules.md.
+// - Scheduled doctor. `brain-doctor.mjs --mode scheduled` writes a one-shot notice file; the first
+//   session start claims it under a lock by renaming it (only one session can win), shows it once, and records what
+//   it showed in doctor-notice-shown.json, which the next scheduled run reads.
+const RULE_CANDIDATE_FILE = path.join(STATE_ROOT, 'rule-candidates.json');
+const RULE_CANDIDATE_KEEP_DAYS = 30;
+const RULE_CANDIDATE_SHOW_DAYS = 14;
+const RULE_CANDIDATE_RECORDS = 200;
+const RULE_CANDIDATE_LINE_CHARACTERS = 700;
+const RULE_CANDIDATE_TEXT_CHARACTERS = 160;
+const RULE_CANDIDATE_LOCK = 'rule-candidates';
+const DOCTOR_NOTICE_FILE = path.join(STATE_ROOT, 'doctor-notice.json');
+const DOCTOR_NOTICE_SHOWN_FILE = path.join(STATE_ROOT, 'doctor-notice-shown.json');
+const DOCTOR_NOTICE_CHARACTERS = 400;
+const DOCTOR_NOTICE_LOCK = 'doctor-notice';
+const DOCTOR_NOTICE_MAXIMUM_AGE_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SHA256_OR_ABSENT = /^(?:[a-f0-9]{64}|absent)$/u;
+const NOTICE_EVENT_ID = /^[a-z0-9:._-]{1,256}$/u;
+const NOTICE_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+
+async function rulesFileDigest(root) {
+  try {
+    return createHash('sha256').update(await readFile(path.join(root, 'memory', 'rules.md'))).digest('hex');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 'absent';
+    throw error;
+  }
+}
+
+function ruleCandidateRecords(value) {
+  if (value?.schemaVersion !== 1 || !Array.isArray(value.candidates)) return [];
+  return value.candidates.filter((item) => item && typeof item === 'object'
+    && typeof item.eventId === 'string' && NOTICE_EVENT_ID.test(item.eventId)
+    && typeof item.date === 'string' && NOTICE_DATE.test(item.date)
+    && Number.isFinite(Date.parse(item.recordedAt))
+    && typeof item.rulesSha256 === 'string' && SHA256_OR_ABSENT.test(item.rulesSha256)
+    && (item.shownAt === undefined || Number.isFinite(Date.parse(item.shownAt))));
+}
+
+async function readRuleCandidateRecords(ctx) {
+  try {
+    return ruleCandidateRecords(await ctx.runtime.readJson(path.join(ctx.root, RULE_CANDIDATE_FILE), { schemaVersion: 1, candidates: [] }));
+  } catch {
+    return [];
+  }
+}
+
+// Indexes the validated summaries that carry rule candidates (called after they were persisted).
+export async function recordRuleCandidates(ctx, summaries) {
+  const recorded = (Array.isArray(summaries) ? summaries : []).filter((summary) => summary?.ruleCandidates?.length);
+  if (!recorded.length) return 0;
+  const rulesSha256 = await rulesFileDigest(ctx.root);
+  const now = typeof ctx.clock === 'function' ? ctx.clock() : new Date();
+  return ctx.runtime.withFileLock(ctx.root, RULE_CANDIDATE_LOCK, async () => {
+    const current = await readRuleCandidateRecords(ctx);
+    const known = new Set(current.map((item) => item.eventId));
+    const added = recorded.filter((summary) => !known.has(summary.eventId)).map((summary) => ({
+      eventId: summary.eventId,
+      date: summary.date,
+      recordedAt: now.toISOString(),
+      rulesSha256,
+      count: summary.ruleCandidates.length,
+    }));
+    if (!added.length) return 0;
+    const cutoff = now.getTime() - RULE_CANDIDATE_KEEP_DAYS * DAY_MS;
+    const candidates = [...current, ...added].filter((item) => Date.parse(item.recordedAt) >= cutoff).slice(-RULE_CANDIDATE_RECORDS);
+    await ctx.runtime.atomicWriteJson(path.join(ctx.root, RULE_CANDIDATE_FILE), { schemaVersion: 1, candidates });
+    return added.length;
+  }, { timeoutMs: 10_000 });
+}
+
+function clipped(text, limit) {
+  const value = String(text).replace(/\s+/gu, ' ').trim();
+  return value.length <= limit ? value : `${value.slice(0, limit - 1).trimEnd()}…`;
+}
+
+async function ruleCandidateLine(ctx, claim) {
+  const records = await readRuleCandidateRecords(ctx);
+  if (!records.length) return '';
+  const now = (typeof ctx.clock === 'function' ? ctx.clock() : new Date()).getTime();
+  const rulesSha256 = await rulesFileDigest(ctx.root);
+  const pending = records
+    .filter((item) => item.shownAt === undefined && item.rulesSha256 === rulesSha256 && Date.parse(item.recordedAt) >= now - RULE_CANDIDATE_SHOW_DAYS * DAY_MS)
+    .sort((left, right) => Date.parse(right.recordedAt) - Date.parse(left.recordedAt));
+  if (!pending.length) return '';
+  const head = 'Possible unsaved correction(s) from recent sessions: ';
+  const tail = '. Check memory/rules.md (or the matching topic or project note); for each one not saved yet, ask the user whether to save it, and never save one without approval.';
+  const documents = new Map();
+  const parts = [];
+  const settled = new Set();
+  let length = head.length + tail.length;
+  for (const record of pending) {
+    if (!documents.has(record.date)) {
+      let entries = [];
+      try {
+        const content = await readFile(path.join(ctx.root, 'memory', 'daily', `${record.date}.md`), 'utf8');
+        entries = ctx.runtime.parseValidatedSummaryDocument(content, secretsOptions(ctx.config));
+      } catch {
+        entries = [];
+      }
+      documents.set(record.date, entries);
+    }
+    const entry = documents.get(record.date).find((item) => item.eventId === record.eventId);
+    const texts = entry ? ctx.runtime.summaryEntryRuleCandidates(entry.body) : [];
+    if (!texts.length) {
+      // The entry or its section is gone; nothing to show for it.
+      settled.add(record.eventId);
+      continue;
+    }
+    let complete = true;
+    for (const text of texts) {
+      const addition = `"${clipped(text, RULE_CANDIDATE_TEXT_CHARACTERS)}" (${record.date})`;
+      if (length + addition.length + 2 > RULE_CANDIDATE_LINE_CHARACTERS) {
+        complete = false;
+        break;
+      }
+      parts.push(addition);
+      length += addition.length + 2;
+    }
+    // A record is marked shown only when all of its candidates fit; the rest wait for a later start.
+    if (!complete) break;
+    settled.add(record.eventId);
+  }
+  if (claim && settled.size) {
+    const shownAt = new Date(now).toISOString();
+    const current = await readRuleCandidateRecords(ctx);
+    await ctx.runtime.atomicWriteJson(path.join(ctx.root, RULE_CANDIDATE_FILE), {
+      schemaVersion: 1,
+      candidates: current.map((item) => (settled.has(item.eventId) && item.shownAt === undefined ? { ...item, shownAt } : item)),
+    });
+  }
+  if (!parts.length) return '';
+  return `${head}${parts.join('; ')}${tail}`;
+}
+
+function validDoctorNotice(value, now) {
+  return value?.schemaVersion === 1 && ['problem', 'recovery'].includes(value.kind)
+    && typeof value.text === 'string' && value.text.length > 0 && value.text.length <= DOCTOR_NOTICE_CHARACTERS && !/[\r\n]/u.test(value.text)
+    && typeof value.fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(value.fingerprint)
+    && Number.isFinite(Date.parse(value.createdAt)) && Date.parse(value.createdAt) >= now - DOCTOR_NOTICE_MAXIMUM_AGE_DAYS * DAY_MS;
+}
+
+// Claims the scheduled doctor's one-shot notice (under the doctor-notice lock): the file is renamed
+// away first, so the scheduled runner can never rewrite a notice that is being shown.
+async function doctorNoticeLine(ctx, claim) {
+  const file = path.join(ctx.root, DOCTOR_NOTICE_FILE);
+  const now = (typeof ctx.clock === 'function' ? ctx.clock() : new Date()).getTime();
+  let source = file;
+  if (claim) {
+    source = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.claimed`;
+    try {
+      await rename(file, source);
+    } catch {
+      return '';
+    }
+  }
+  let notice;
+  try {
+    notice = JSON.parse(await readFile(source, 'utf8'));
+  } catch {
+    notice = undefined;
+  } finally {
+    if (claim) await rm(source, { force: true }).catch(() => {});
+  }
+  if (!validDoctorNotice(notice, now)) return '';
+  if (claim) {
+    await ctx.runtime.atomicWriteJson(path.join(ctx.root, DOCTOR_NOTICE_SHOWN_FILE), {
+      schemaVersion: 1, kind: notice.kind, fingerprint: notice.fingerprint, noticeCreatedAt: notice.createdAt, at: new Date(now).toISOString(),
+    }).catch(() => {});
+  }
+  return notice.text;
+}
+
+// The `## Brain notices` context section and the user-facing message for one session start. With
+// `claim: false` nothing is consumed or marked (measurement and tests).
+export async function sessionStartNotices(ctx, options = {}) {
+  const claim = options.claim !== false;
+  const lines = [];
+  const messages = [];
+  try {
+    // The rename alone is not exclusive on Windows (a rename through an already open handle follows
+    // the file), so concurrent session starts also serialize on a lock; a busy lock skips the notice
+    // for this start and leaves it for the next one.
+    const doctor = claim
+      ? await ctx.runtime.withFileLock(ctx.root, DOCTOR_NOTICE_LOCK, () => doctorNoticeLine(ctx, true), { timeoutMs: 2_000 })
+      : await doctorNoticeLine(ctx, false);
+    if (doctor) {
+      lines.push(`Scheduled doctor: ${doctor} Tell the user once, briefly.`);
+      messages.push(`FirstBrain scheduled doctor: ${doctor}`);
+    }
+  } catch {
+    /* advisory */
+  }
+  try {
+    const rules = claim
+      ? await ctx.runtime.withFileLock(ctx.root, RULE_CANDIDATE_LOCK, () => ruleCandidateLine(ctx, true), { timeoutMs: 2_000 })
+      : await ruleCandidateLine(ctx, false);
+    if (rules) lines.push(rules);
+  } catch {
+    /* advisory; a busy index is shown at a later session start */
+  }
+  if (!lines.length) return { context: '', message: '' };
+  return { context: ['## Brain notices', ...lines].join('\n'), message: messages.join(' ') };
+}
+
 export async function forceCompile(ctx) {
   return maybeCompile(ctx, { force: true });
 }
@@ -1595,6 +1813,15 @@ export async function summarizeSession(ctx, options) {
         throw new BrainError('WRITE_FAILURE', 'summary-batch-persist', error);
       }
       mutations.push(...persisted.paths);
+      if (validatedSummaries.some((summary) => summary.ruleCandidates?.length)) {
+        // The daily entries hold the candidates; the state index only times them against
+        // memory/rules.md for the session-start notice, so a failure here never fails the job.
+        try {
+          await recordRuleCandidates(ctx, validatedSummaries);
+        } catch {
+          /* advisory */
+        }
+      }
     }
     if (!deferred) {
       const remainder = nextSourceChunk(messages, cursor, ctx.limits.sourceCharacters);

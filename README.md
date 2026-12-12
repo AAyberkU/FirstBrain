@@ -153,6 +153,13 @@ shell:
 node .brain/managed/scripts/brain-doctor.mjs --mode verify --harness claude-code
 ```
 
+Finish with the recall check: save a harmless sample fact with
+`/brain-remember The recall-check word is heron.`; it goes into `memory/profile.md`, and
+`git diff -- memory/profile.md` shows the one added line. Then quit, start a new session with
+`claude` (not `--continue`), and ask "What is my recall-check fact?" without repeating it. The
+installation counts as working only when the new session answers correctly (see
+[`SETUP.md`](SETUP.md), "Recall check").
+
 [`SETUP.md`](SETUP.md) is the full operator runbook (recovery, updates, Kilo, machine-local
 settings). [`brain.md`](brain.md) is a one-prompt install guide written for a coding agent.
 
@@ -258,7 +265,10 @@ release, so a fresh clone runs every fault loop. Only the tests of the one-time 
 upgrade need archived releases that are not in this repository; they skip, and the gate prints one
 note. A passing run is recorded against the digest of the Git source tree, so run the suite from a
 Git checkout. The Kilo plugin-load smoke test is skipped unless Kilo CLI 7.8.1 is installed. CI runs
-the test runner through [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+the test runner through [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and
+[`.github/workflows/published-upgrade.yml`](.github/workflows/published-upgrade.yml) installs every
+published release from its GitHub asset and upgrades it with the current Fast route and Full updater
+(`tests/published-upgrade.mjs`).
 
 Repository map:
 

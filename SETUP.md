@@ -292,6 +292,25 @@ it. To add matching passages to every prompt automatically, set `"search": { "au
 in `.brain/config.json` and start a new session; `brain-claude.mjs search-report` shows how often
 injected passages were opened or cited.
 
+### Monthly brain-review (optional)
+
+A model-driven review of the vault (see `docs/ARCHITECTURE.md`, "Monthly brain-review"). Configure a
+usage command first (`review.gateCommand` in `.brain/config.json`, see `docs/CONFIGURATION.md`), then
+try it without applying anything:
+
+```sh
+node .brain/runtime/claude/brain-claude.mjs review estimate          # inputs and estimated tokens, no model call
+node .brain/runtime/claude/brain-claude.mjs review run --dry-run     # every stage except apply; report in .brain/runtime/state/review/runs/
+node .brain/runtime/claude/brain-claude.mjs review run               # applies; report in inbox/brain-review/ (the previous unedited one moves to archive/brain-review/)
+node .brain/runtime/claude/brain-claude.mjs review undo              # reverses the last applied run
+```
+
+To run it every four weeks in the window before the weekly usage reset, set `"review": { "enabled":
+true, ... }` and register the hourly check (`review register-schedule`; `--dry-run` prints the task
+first, `unregister-schedule` removes it). The check never starts a model call outside the window or
+without room in the usage gate; the next session start says when a review finished, was postponed,
+failed, or was interrupted.
+
 ### Recommended machine-local settings (not part of the package)
 
 These are local to your machine. The package never writes them, and the installer and updater never

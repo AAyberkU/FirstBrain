@@ -150,6 +150,64 @@ existing configurations stay valid without a data step.
 The command-line search (`knowledge-review.mjs search`), the compile keywords, and the keyword
 backfill do not depend on this setting.
 
+## Review
+
+```json
+{
+  "review": {
+    "enabled": false,
+    "intervalDays": 28,
+    "windowHours": 24,
+    "firstRunDays": 30,
+    "proposeModel": "opus",
+    "verifyModel": "opus",
+    "effort": "medium",
+    "fiveHourLimit": 70,
+    "weeklyLimit": 92,
+    "estimatedWeeklyPercent": 8,
+    "checkpointBeforeApply": true,
+    "gateCommand": ["python", "-I", "/path/to/usage.py", "--json"]
+  }
+}
+```
+
+The optional top-level `review` block configures the monthly brain-review (Claude Code only; see
+"Monthly brain-review" in `docs/ARCHITECTURE.md`). The block and each property may be absent; an
+absent property uses the default shown, and `gateCommand` has no default. Any other property or an
+invalid value fails the accepted contract (runtime startup, the installer and updater, and doctor
+validate it alike); the payload configuration omits the block, so existing configurations stay valid
+without a data step.
+
+- `enabled` (default `false`): the hourly scheduled check (`brain-claude.mjs review check`, registered
+  with `review register-schedule`) starts reviews only when this is true. A manual
+  `review run` always works.
+- `intervalDays` (7 through 365; default 28): a scheduled review is due this many days after the last
+  applied one (less the window, so a four-week rhythm lands in the same weekly window).
+- `windowHours` (1 through 168; default 24): the run window opens this many hours before the weekly
+  usage reset that the gate command reports and closes at the reset.
+- `firstRunDays` (1 through 365; default 30): the first review reads the daily summaries of this many
+  days; later reviews read from the end of the last applied review's window.
+- `proposeModel`, `verifyModel` (Claude aliases or `claude-` model IDs; default `opus`) and `effort`
+  (`low`, `medium`, `high`, `xhigh`, or `max`; default `medium`): the two model stages.
+- `fiveHourLimit` (default 70) and `weeklyLimit` (default 92), percents above 0 and at most 100: a
+  scheduled run starts only while the 5-hour usage is below `fiveHourLimit` and the weekly usage plus
+  the run's estimated cost stays below `weeklyLimit`. A manual run that would break either limit asks
+  for `--force`.
+- `estimatedWeeklyPercent` (0 through 100; default 8): the weekly usage one run is assumed to cost
+  until a run was measured; afterwards the measured increase (scaled to a run without cached answers,
+  plus 20%) is used.
+- `checkpointBeforeApply` (default `true`): before applying, the review runs the installed checkpoint
+  script in manual mode (`brain-checkpoint.mjs --mode manual`), which commits every non-ignored
+  Brain-root change, and pushes it to the backup remote when one is configured. The byte-exact undo
+  bundle is written either way.
+- `gateCommand` (1 to 32 non-empty single-line strings): the program and arguments, run without a
+  shell, that print the plan usage. The last line of its output that starts with `{` must be a JSON
+  object with `five_hour` and `seven_day`, each `{ "utilization": <percent used>, "resets_at": <ISO
+  time> }` (the shape of the account's usage endpoint; both `null` means a window that has not started,
+  0%). A non-zero exit, a missing or non-numeric value, or no command at all is an unknown reading:
+  scheduled runs never start on it and a manual run needs `--force`. FirstBrain ships no usage reader
+  of its own.
+
 ## Scope and persistence
 
 `scope.work` and `scope.personal` are both true. `memory.candidateQueue` and
@@ -327,8 +385,17 @@ records (`search-usage.json`: hashed session keys, passage keys, note paths, tim
 cited flags of injected passages, and the time and result paths of command-line searches; never
 prompt or query text), the last scheduled doctor result (`doctor-scheduled.json`: time,
 duration, verdict, and the names and statuses of problem rows), and the one-shot doctor notice files
-(`doctor-notice.json`, `doctor-notice-shown.json`). It must never contain prompts, responses, transcripts, provider tokens, or API
-keys. A proven complete or rolled-back runtime transaction is removed immediately; active and pending
+(`doctor-notice.json`, `doctor-notice-shown.json`). The brain-review keeps its state in `review/`:
+`state.json` (the last applied run, dry run, check, failure, postponement, the last weekly reset time,
+the measured cost estimate, and the path and SHA-256 of the last report, so the next run archives it
+only when unedited), `cache/` (the structured answer and token usage of each model call,
+keyed by the SHA-256 of its exact request, kept 60 days so an interrupted run resumes without asking
+again), and `runs/<run id>/` (the run record with every proposal, verdict, and outcome, the plan with
+the new contents of the files it changes, the report, and the undo bundle: the exact prior bytes of
+every touched file and the thread and knowledge undo reviews; runs older than 180 days are removed
+except the last applied one), plus the one-shot `review-notice.json`. These records hold vault-derived
+text and model proposals, never prompts or session transcripts. Apart from them, the state must never
+contain prompts, responses, transcripts, provider tokens, or API keys. A proven complete or rolled-back runtime transaction is removed immediately; active and pending
 recovery evidence is retained. Compile state also stores a content-free union of generated paths
 awaiting automatic checkpoint. Cursors, deduplication state, and compile state are shared by both
 harnesses; Claude Code session logs under `~/.claude/projects/` are read transiently by the adapter

@@ -32,6 +32,8 @@
 //   re-upserted with its prior title, body, source digests, tags, and keywords, and every created slug is
 //   retired.
 //   Apply refuses --undo when a prior digest would no longer be recorded anywhere afterwards.
+// - `options.archivePaths` (API only; the brain-review uses it) keeps a byte-exact copy of each retired
+//   note under archive/ in the same transaction.
 //
 // Writing a review file (consolidation guidance):
 // - One subject per article, with a slug and title naming its stable identity (never an ordinal such as
@@ -247,6 +249,7 @@ async function review(root, value, options, dryRun) {
     preconditions: built.preconditions,
     articleDate: runtime.localDate(clock()),
     ...(options.articleDates instanceof Map ? { articleDates: options.articleDates } : {}),
+    ...(options.archivePaths instanceof Map ? { archivePaths: options.archivePaths } : {}),
     ...safety,
   };
   const planned = await runtime.persistKnowledgeReview(vault, normalized.operations, { ...persistOptions, dryRun: true });
@@ -277,6 +280,7 @@ async function review(root, value, options, dryRun) {
     created: built.classes.created,
     updated,
     retired: built.classes.retired,
+    archived: (result.archivedPaths ?? []).map(posix),
     unchanged: [...unchanged],
     droppedDigests: built.droppedDigests,
     unrecordedDigests: built.unrecordedDigests,

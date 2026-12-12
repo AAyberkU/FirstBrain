@@ -639,6 +639,29 @@ export function testBrainSearchConfiguration(value) {
   return isPlainObject(value) && Object.entries(value).every(([key, item]) => key === 'autoContext' && typeof item === 'boolean');
 }
 
+// Optional `review` block (the same rule and text as isValidReviewConfig and REVIEW_REQUIREMENT in
+// lib/validate.mjs).
+export const BRAIN_REVIEW_REQUIREMENT = 'review must be absent or contain only enabled and checkpointBeforeApply (booleans), intervalDays (7-365), windowHours (1-168), and firstRunDays (1-365) as integers, proposeModel and verifyModel (Claude model aliases or IDs), effort (low, medium, high, xhigh, or max), fiveHourLimit and weeklyLimit (above 0, at most 100), estimatedWeeklyPercent (0-100), and gateCommand (1 to 32 non-empty single-line strings)';
+const BRAIN_REVIEW_INTEGERS = Object.freeze({ intervalDays: [7, 365], windowHours: [1, 168], firstRunDays: [1, 365] });
+const BRAIN_REVIEW_MODEL = /^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\[1m\])?$/u;
+
+export function testBrainReviewConfiguration(value) {
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).every(([key, item]) => {
+    if (key === 'enabled' || key === 'checkpointBeforeApply') return typeof item === 'boolean';
+    if (Object.hasOwn(BRAIN_REVIEW_INTEGERS, key)) return Number.isInteger(item) && item >= BRAIN_REVIEW_INTEGERS[key][0] && item <= BRAIN_REVIEW_INTEGERS[key][1];
+    if (key === 'proposeModel' || key === 'verifyModel') return typeof item === 'string' && BRAIN_REVIEW_MODEL.test(item);
+    if (key === 'effort') return ['low', 'medium', 'high', 'xhigh', 'max'].includes(item);
+    if (key === 'fiveHourLimit' || key === 'weeklyLimit') return typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= 100;
+    if (key === 'estimatedWeeklyPercent') return typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 100;
+    if (key === 'gateCommand') {
+      return Array.isArray(item) && item.length >= 1 && item.length <= 32
+        && item.every((part) => typeof part === 'string' && part.length >= 1 && part.length <= 2048 && !/[\u0000-\u001f\u007f]/u.test(part));
+    }
+    return false;
+  });
+}
+
 // The effective maintenance settings; an absent or invalid block (reported by Accepted configuration)
 // uses the defaults.
 export function getBrainMaintenanceSettings(config) {
@@ -694,6 +717,8 @@ export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0'
   if (maintenance && !testBrainMaintenanceConfiguration(maintenance.value)) failures.push(BRAIN_MAINTENANCE_REQUIREMENT);
   const search = psProperty(config, 'search');
   if (search && !testBrainSearchConfiguration(search.value)) failures.push(BRAIN_SEARCH_REQUIREMENT);
+  const review = psProperty(config, 'review');
+  if (review && !testBrainReviewConfiguration(review.value)) failures.push(BRAIN_REVIEW_REQUIREMENT);
   for (const name of BRAIN_PATHS) {
     if (psNe(psString(g('paths', name)), name)) { failures.push('v1 path mappings must be fixed'); break; }
   }

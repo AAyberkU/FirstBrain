@@ -16,6 +16,14 @@
 //            knowledge-review transaction; status counts notes with and without keywords.
 //   search-report [--days N] [--json]
 //            Monthly review of the per-prompt search context and command-line searches.
+//   review run [--dry-run] [--force] [--fresh] [--work-dir <dir>] [--gate '<json array>'] [--propose-model <m>]
+//              [--verify-model <m>] [--effort <e>] [--concurrency N]
+//   review estimate | status | check | undo [--run <id>] | register-schedule | unregister-schedule [--dry-run]
+//            The monthly brain-review (see the brain-review section of adapter.mjs): run starts or resumes a
+//            review now (it checks usage through review.gateCommand and needs --force when there is no
+//            room or no reading); --dry-run does everything except apply and writes the report and plan
+//            to the run directory only; estimate collects the inputs and prints the token estimate (no
+//            model call); check is the hourly scheduled check; undo reverses the last applied run.
 // Every command but `hook` and `worker` accepts --vault <path> (default: the vault this file is in).
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -169,6 +177,73 @@ async function keywordsCommand(root, argv) {
   }
 }
 
+const REVIEW_USAGE = 'Usage: brain-claude.mjs review run [--dry-run] [--force] [--fresh] [--work-dir <dir>] [--gate <json array>] [--propose-model <model>] [--verify-model <model>] [--effort <effort>] [--concurrency N]\n'
+  + '       brain-claude.mjs review estimate|status|check [--work-dir <dir>]\n'
+  + '       brain-claude.mjs review undo [--run <run id>] [--work-dir <dir>]\n'
+  + '       brain-claude.mjs review register-schedule|unregister-schedule [--dry-run]';
+
+function parseReviewArguments(argv) {
+  const [mode, ...rest] = argv;
+  const modes = ['run', 'estimate', 'status', 'check', 'undo', 'register-schedule', 'unregister-schedule'];
+  if (!modes.includes(mode)) return { error: 'Unknown review mode.' };
+  const options = {};
+  for (let index = 0; index < rest.length; index += 1) {
+    const argument = String(rest[index]);
+    const flag = (name, modesAllowed) => argument === name && modesAllowed.includes(mode);
+    if (flag('--dry-run', ['run', 'register-schedule', 'unregister-schedule'])) options.dryRun = true;
+    else if (flag('--force', ['run'])) options.force = true;
+    else if (flag('--fresh', ['run'])) options.fresh = true;
+    else if (['--work-dir', '--gate', '--propose-model', '--verify-model', '--effort', '--concurrency', '--run'].includes(argument)) {
+      const value = rest[(index += 1)];
+      if (value === undefined) return { error: `Missing a value for ${argument}.` };
+      if (argument === '--work-dir' && ['run', 'estimate', 'status', 'undo'].includes(mode)) options.workDir = path.resolve(String(value));
+      else if (argument === '--gate' && mode === 'run') {
+        try {
+          const command = JSON.parse(String(value));
+          if (!Array.isArray(command) || !command.length || command.some((item) => typeof item !== 'string' || !item)) throw new Error('not an array');
+          options.gateCommand = command;
+        } catch {
+          return { error: '--gate needs a JSON array of strings, for example ["python","usage.py","--json"].' };
+        }
+      } else if ((argument === '--propose-model' || argument === '--verify-model') && mode === 'run' && /^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\[1m\])?$/u.test(String(value))) {
+        options[argument === '--propose-model' ? 'proposeModel' : 'verifyModel'] = String(value);
+      } else if (argument === '--effort' && mode === 'run' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(String(value))) options.effort = String(value);
+      else if (argument === '--concurrency' && mode === 'run' && /^[1-8]$/u.test(String(value))) options.concurrency = Number(value);
+      else if (argument === '--run' && mode === 'undo' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-f0-9]{6}$/u.test(String(value))) options.runId = String(value);
+      else return { error: `Invalid ${argument} for review ${mode}.` };
+    } else return { error: `Unknown argument: ${argument}` };
+  }
+  return { mode, options };
+}
+
+async function reviewCommand(root, argv) {
+  const parsed = parseReviewArguments(argv);
+  if (parsed.error) {
+    process.stderr.write(`${parsed.error}\n${REVIEW_USAGE}\n`);
+    return 2;
+  }
+  const module = await adapter();
+  const progress = (step) => process.stderr.write(`review: ${step}\n`);
+  try {
+    const handlers = {
+      run: () => module.reviewRunCommand(root, { ...parsed.options, progress }),
+      estimate: () => module.reviewEstimateCommand(root, parsed.options),
+      status: () => module.reviewStatusCommand(root, parsed.options),
+      check: () => module.reviewCheckCommand(root, { ...parsed.options, progress }),
+      undo: () => module.reviewUndoCommand(root, parsed.options),
+      'register-schedule': () => module.reviewScheduleCommand(root, { dryRun: parsed.options.dryRun }),
+      'unregister-schedule': () => module.reviewScheduleCommand(root, { dryRun: parsed.options.dryRun, unregister: true }),
+    };
+    const result = await handlers[parsed.mode]();
+    process.stdout.write(`${result.lines.join('\n')}\n`);
+    return result.exitCode;
+  } catch (error) {
+    const detail = Array.isArray(error?.problems) ? error.problems.join('; ') : `${error?.code ?? 'FAILED'}${error?.stage ? ` at ${error.stage}` : ''}${error?.message && !error?.code ? `: ${error.message}` : ''}`;
+    process.stdout.write(`REVIEW: FAILED ${detail}\n`);
+    return 1;
+  }
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -249,8 +324,12 @@ async function main() {
       process.stdout.write(`${json ? JSON.stringify(report, null, 2) : lines.join('\n')}\n`);
       return 0;
     }
+    case 'review': {
+      const { root, rest } = vaultOption(args);
+      return reviewCommand(root, rest);
+    }
     default:
-      process.stderr.write('Usage: brain-claude.mjs hook|worker|compile|verify|backfill|keywords|search-report\n');
+      process.stderr.write('Usage: brain-claude.mjs hook|worker|compile|verify|backfill|keywords|search-report|review\n');
       return 2;
   }
 }

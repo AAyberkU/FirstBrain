@@ -419,7 +419,9 @@ export async function persistCompiledKnowledgeBatch(vaultRoot, inputs, processed
 // Source digests must be recorded provenance (recordedKnowledgeSourceDigests) and are written exactly
 // as given, so an undo review restores the prior digests. Upserts whose bytes would not change are
 // left out. `options.dryRun` validates and plans everything under the lock and writes nothing;
-// `options.articleDate` is the `updated` date of written notes.
+// `options.articleDate` is the `updated` date of written notes. `options.archivePaths` (slug -> vault-
+// relative POSIX path under `archive/`, ending in `.md`) keeps a byte-exact copy of each retired note
+// there, written in the same transaction as the retirement (the path must still be absent).
 export async function persistKnowledgeReview(vaultRoot, inputs, options = {}) {
   if (!Array.isArray(inputs) || inputs.length === 0) throw new TypeError('A knowledge review requires at least one operation.');
   if (!(options.preconditions instanceof Map)) throw new TypeError('A knowledge review requires content preconditions.');
@@ -528,6 +530,8 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
       proposedOwners.set(identity, slug);
     }
     const articleChanges = [];
+    const archiveChanges = [];
+    const archivedPaths = [];
     const articlePaths = [];
     const upsertedPaths = [];
     const createdPaths = [];
@@ -560,6 +564,16 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
         }
         articleChanges.push({ path: articleRelative, delete: true, expectedSha256: precondition.contentSha256 });
         retiredPaths.push(articleRelative);
+        const archiveTarget = review && options.archivePaths instanceof Map ? options.archivePaths.get(slug) : undefined;
+        if (archiveTarget !== undefined) {
+          if (typeof archiveTarget !== 'string' || !/^archive\/(?:[^/\\:*?"<>|\u0000-\u001f]+\/)*[^/\\:*?"<>|\u0000-\u001f]+\.md$/u.test(archiveTarget)
+            || archiveTarget.split('/').some((part) => part === '.' || part === '..')) {
+            throw new Error(`Knowledge review archive path is invalid: ${slug}`);
+          }
+          const archiveRelative = path.join(...archiveTarget.split('/'));
+          archiveChanges.push({ path: archiveRelative, content: existingArticle, expectedAbsent: true });
+          archivedPaths.push(archiveRelative);
+        }
         continue;
       }
 
@@ -638,7 +652,7 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
       requireExistingContext: options.requireExistingContext,
       secretsMode: safety.secretsMode,
     });
-    const changes = [...articleChanges, ...people.changes];
+    const changes = [...archiveChanges, ...articleChanges, ...people.changes];
     if (nextIndex !== existingIndex) changes.push({ path: indexRelative, content: nextIndex });
     if (suppliedPairs.length) {
       const nextLedger = {
@@ -661,6 +675,7 @@ async function persistCompiledKnowledgePlan(vaultRoot, inputs, processedEntries,
       updatedPaths,
       unchangedPaths,
       retiredPaths,
+      archivedPaths,
       changedPaths: changes.map((item) => item.path),
       notesBefore: catalog.notes.size,
       notesAfter: proposedTitles.size,

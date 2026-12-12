@@ -263,6 +263,17 @@
   two passages (2,000 characters) labelled as data, never repeats a passage in a session before
   compaction, skips acknowledgements, synthetic prompts, slash commands, and subagent hooks, and
   injects nothing on any failure or after its time limit.
+- The monthly brain-review (Claude Code, `brain-claude.mjs review`) makes every judgement with a model
+  (proposal stage, then a separate verifier stage that tries to refute each proposal) and applies only
+  surviving proposals, together and only after every stage finished, after a byte-exact undo bundle and
+  an optional manual checkpoint. It may change threads, compiled notes, `memory/rules.md`,
+  `memory/profile.md`, project status lines, and generated person blocks, and never `AGENTS.md`,
+  `CLAUDE.md`, `.brain/` (except its state), `.claude/`, `secrets/`, `workspace/`, `journal/`, or
+  daily summaries; it never deletes a file without keeping it: retired notes go to
+  `archive/knowledge/<date>/` and earlier unedited reports to `archive/brain-review/`. It reads the user's own session messages only for
+  rule candidates. Scheduled runs need `review.enabled`, a due run, the window before the weekly
+  usage reset, and room in the configured usage gate; a manual run without room needs `--force`.
+  `review undo` reverses a whole run.
 
 ## Git and synchronization
 
@@ -272,7 +283,8 @@
   are not inspected as Brain-root policy.
 - Installation creates one requested baseline commit.
 - Later commits occur when explicitly requested, plus at most one successful automatic checkpoint
-  per local calendar day.
+  per local calendar day, plus the manual checkpoint an applied brain-review takes as its backup
+  (`review.checkpointBeforeApply`).
 - Manual `/brain-compile` processes pending entries without Git. Manual `/brain-checkpoint` performs a
   local checkpoint without AI. Automatic finalization (after a Kilo idle job or a Claude Code worker)
   compiles first and only then uses the daily checkpoint slot, which both harnesses share;

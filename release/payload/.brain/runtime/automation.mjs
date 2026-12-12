@@ -1624,6 +1624,70 @@ async function doctorNoticeLine(ctx, claim) {
   return notice.text;
 }
 
+// brain-review (claude/adapter.mjs) leaves a one-shot notice (run done, postponed, interrupted, or
+// failed) in review-notice.json; the session start claims it by renaming it, like the doctor notice. A
+// run whose process died while it was running (its state names an active status and a dead owner PID) is
+// reported once even before the next scheduled check sees it.
+const REVIEW_NOTICE_FILE = path.join(STATE_ROOT, 'review-notice.json');
+const REVIEW_STATE_FILE = path.join(STATE_ROOT, 'review', 'state.json');
+const REVIEW_NOTICE_CHARACTERS = 600;
+const REVIEW_NOTICE_LOCK = 'review-notice';
+const REVIEW_NOTICE_KINDS = Object.freeze(['done', 'postponed', 'postponed-twice', 'interrupted', 'failed']);
+const REVIEW_RUNNING = new Set(['collecting', 'proposing', 'verifying', 'planning', 'applying']);
+
+function ownerAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+async function reviewNoticeLine(ctx, claim) {
+  const file = path.join(ctx.root, REVIEW_NOTICE_FILE);
+  const now = (typeof ctx.clock === 'function' ? ctx.clock() : new Date()).getTime();
+  let source = file;
+  let notice;
+  if (claim) {
+    source = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.claimed`;
+    try {
+      await rename(file, source);
+    } catch {
+      source = undefined;
+    }
+  }
+  if (source) {
+    try {
+      notice = JSON.parse(await readFile(source, 'utf8'));
+    } catch {
+      notice = undefined;
+    } finally {
+      if (claim) await rm(source, { force: true }).catch(() => {});
+    }
+  }
+  if (notice?.schemaVersion === 1 && REVIEW_NOTICE_KINDS.includes(notice.kind) && typeof notice.text === 'string' && notice.text
+    && notice.text.length <= REVIEW_NOTICE_CHARACTERS && !/[\r\n]/u.test(notice.text)
+    && Number.isFinite(Date.parse(notice.createdAt)) && Date.parse(notice.createdAt) >= now - DOCTOR_NOTICE_MAXIMUM_AGE_DAYS * DAY_MS) {
+    return notice.text;
+  }
+  // An interrupted scheduled or manual run that nothing reported yet.
+  const statePath = path.join(ctx.root, REVIEW_STATE_FILE);
+  let state;
+  try {
+    state = JSON.parse(await readFile(statePath, 'utf8'));
+  } catch {
+    return '';
+  }
+  const current = state?.current;
+  if (!current || current.dryRun || current.noticed || !REVIEW_RUNNING.has(current.status) || ownerAlive(current.owner?.pid)) return '';
+  if (claim) {
+    await ctx.runtime.atomicWriteJson(statePath, { ...state, current: { ...current, noticed: true } });
+  }
+  return `brain-review run ${String(current.runId).slice(0, 32)} was interrupted during ${current.status}; nothing was applied unless it had reached apply. It resumes at the next scheduled check inside its window, or now with: node .brain/runtime/claude/brain-claude.mjs review run`;
+}
+
 // The `## Brain notices` context section and the user-facing message for one session start. With
 // `claim: false` nothing is consumed or marked (measurement and tests).
 export async function sessionStartNotices(ctx, options = {}) {
@@ -1643,6 +1707,17 @@ export async function sessionStartNotices(ctx, options = {}) {
     }
   } catch {
     /* advisory */
+  }
+  try {
+    const review = claim
+      ? await ctx.runtime.withFileLock(ctx.root, REVIEW_NOTICE_LOCK, () => ctx.runtime.withFileLock(ctx.root, 'brain-review-state', () => reviewNoticeLine(ctx, true), { timeoutMs: 2_000 }), { timeoutMs: 2_000 })
+      : await reviewNoticeLine(ctx, false);
+    if (review) {
+      lines.push(`Brain review: ${review} Tell the user once, briefly.`);
+      messages.push(`FirstBrain ${review}`);
+    }
+  } catch {
+    /* advisory; a busy notice is shown at a later session start */
   }
   try {
     const rules = claim

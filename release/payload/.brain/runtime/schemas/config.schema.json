@@ -135,6 +135,31 @@
         "autoContext": { "description": "Claude Code adds up to two matching vault passages to each prompt (default false).", "type": "boolean" }
       }
     },
+    "review": {
+      "description": "Optional monthly brain-review settings (Claude Code); each property is optional and defaults to the value in its description.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "description": "The scheduled check starts reviews (default false; a manual review run always works).", "type": "boolean" },
+        "intervalDays": { "description": "Days between scheduled reviews (default 28).", "type": "integer", "minimum": 7, "maximum": 365 },
+        "windowHours": { "description": "The run window opens this many hours before the weekly usage reset (default 24).", "type": "integer", "minimum": 1, "maximum": 168 },
+        "firstRunDays": { "description": "Days of daily summaries the first review reads (default 30).", "type": "integer", "minimum": 1, "maximum": 365 },
+        "proposeModel": { "description": "Model of the proposal stage (default opus).", "type": "string", "pattern": "^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\\[1m\\])?$" },
+        "verifyModel": { "description": "Model of the verifier stage (default opus).", "type": "string", "pattern": "^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\\[1m\\])?$" },
+        "effort": { "description": "Effort of both model stages (default medium).", "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "fiveHourLimit": { "description": "A scheduled run starts only below this 5-hour usage percent (default 70).", "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "weeklyLimit": { "description": "A scheduled run starts only when weekly usage plus the estimated cost stays below this percent (default 92).", "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "estimatedWeeklyPercent": { "description": "Weekly usage percent one run is assumed to cost until a run was measured (default 8).", "type": "number", "minimum": 0, "maximum": 100 },
+        "checkpointBeforeApply": { "description": "Take a manual Brain-root checkpoint through the installed checkpoint script before applying (default true).", "type": "boolean" },
+        "gateCommand": {
+          "description": "Program and arguments that print the plan usage as JSON (five_hour and seven_day with utilization and resets_at). No default: without it scheduled runs never start and a manual run needs --force.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^[^\\u0000-\\u001f\\u007f]*$" }
+        }
+      }
+    },
     "secrets": {
       "description": "Optional. block (default when absent) rejects credential material in persisted text; vault keeps credentials in secrets/ and redacts them from generated memory.",
       "type": "object",

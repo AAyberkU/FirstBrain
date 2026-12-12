@@ -198,6 +198,17 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   wrong, repeats it weekly while it lasts, and reports the recovery.
 - **Privacy defaults**: raw transcripts are never copied into the vault, and credential-shaped text
   in model output blocks persistence (or is redacted when you opt in to a local secrets folder).
+- **Monthly brain-review** (optional, Claude Code): a model reads the daily summaries since the last
+  review, threads, rules, profile, every compiled note, projects, people, decisions, goals, inbox,
+  read-only Git history of the workspace repositories, and (for rule candidates only) your own
+  messages, and proposes fixes; a second model call tries to refute each proposal, and only the
+  survivors are applied, all together at the end, after a checkpoint and a byte-exact undo bundle;
+  retired notes and older reports are moved to `archive/`, never just deleted.
+  It closes finished threads, fixes or merges stale notes, adds rules you stated, moves
+  project-specific rules to their notes, and updates stale profile facts, project status lines,
+  and person profiles. `brain-claude.mjs review run --dry-run` shows the plan first; `review undo`
+  reverses a whole run. An hourly scheduled check (no model) starts it every four weeks in the
+  window before your weekly usage reset, only when the usage gate you configure shows room.
 - **Bulk review tools**: `thread-review.mjs` and `knowledge-review.mjs` apply reviewed batches of
   thread or knowledge changes without a model call, with plan, apply, and undo.
 - **Obsidian-compatible**: the vault is plain Markdown with no harness-specific format.
@@ -244,8 +255,9 @@ FirstBrain does not:
 - use embeddings, a vector index, or semantic search: retrieval is bounded injection, a local
   keyword index, and the agent reading and searching files;
 - store raw transcripts, hidden reasoning, or (by default) credentials;
-- ask for an API key: model calls (`sonnet` for summaries and `opus` for the daily compile by
-  default) use your Claude Code login and count against your plan's usage;
+- ask for an API key: model calls (`sonnet` for summaries, `opus` for the daily compile and the
+  optional monthly review by default) use your Claude Code login and count against your plan's
+  usage;
 - support multiple users or shared vaults.
 
 Summaries and compiled notes are written by a model, so they can be incomplete or wrong. They are

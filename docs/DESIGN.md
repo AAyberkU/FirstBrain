@@ -21,6 +21,8 @@ way it is; [`ARCHITECTURE.md`](ARCHITECTURE.md) describes what it does in full d
     path](#12-versioned-marker-families-with-a-legacy-read-path)
 13. [Local keyword search with an optional per-prompt
     hint](#13-local-keyword-search-with-an-optional-per-prompt-hint)
+14. [A monthly model review with a refuting
+    verifier](#14-a-monthly-model-review-with-a-refuting-verifier)
 
 ## 1. Markdown files as the source of truth
 
@@ -384,3 +386,37 @@ labelled as data, ships disabled until measurements on real questions justify it
 wording that shares no word with a note depends on the keywords, so the backfill and the compile
 prompt matter. A lexical hint can be wrong, which is why it is labelled as data, capped, deduplicated
 per session, measured with usage records, and off by default.
+
+## 14. A monthly model review with a refuting verifier
+
+**Context.** Summaries and compiled notes keep growing, but nothing checks what went stale: finished
+threads stay open, notes contradict newer work, rules the user stated in chat are never saved, and
+`memory/rules.md` grows with project-specific rules that every session loads. The user decided that
+the audit should be automatic and that every judgement should come from a model, with a backup and a
+one-command undo instead of an approval step.
+
+**Decision.** A monthly two-stage run. A proposal stage reads the vault in bounded batches (threads,
+rules and profile, project notes, person blocks, compiled knowledge in topic batches) with evidence
+IDs; a second, separate stage sees each proposal with evidence the system resolved itself and tries to
+refute it. Only survivors are applied, all at the end, through the existing hash-bound review
+transactions and one file transaction, after a checkpoint and a byte-exact undo bundle. Scripts never
+judge content. The run starts from an hourly check in the window before the weekly usage reset, only
+when a user-supplied usage command shows room, so it uses spare plan capacity.
+
+**Alternatives considered.**
+
+- *Approval per proposal*, as in review tools that write a proposal note for the user to accept item
+  by item: the safest, but the user wanted no manual step; the verifier, the backups, and undo
+  replace it.
+- *One large call*: simpler, but the knowledge alone exceeds a comfortable context, and batch-level
+  caching would be lost.
+- *Raw transcripts as the main input*: the most detail, but several times the tokens; the validated
+  summaries already distill them, so only the user's own messages are read, and only for rules.
+- *A built-in usage reader*: the account usage endpoint is not a public API, so the public package
+  takes a configurable command instead.
+
+**Consequences.** A run costs on the order of a million tokens, measured and reported every time, and
+the estimate learns from the last run. A wrong change can still pass both stages; it is visible in the
+report and reversible with `review undo`, or through the checkpoint. Because model answers are cached
+by their exact input, an interrupted or failed run resumes cheaply and never applies a partial plan.
+

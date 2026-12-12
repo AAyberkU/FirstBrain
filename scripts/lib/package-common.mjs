@@ -909,6 +909,7 @@ export function assertPackageConfig(targetRoot) {
   for (const languageFailure of getPackageLanguageConfigFailures(config)) failures.push(languageFailure);
   for (const maintenanceFailure of getPackageMaintenanceConfigFailures(config)) failures.push(maintenanceFailure);
   for (const searchFailure of getPackageSearchConfigFailures(config)) failures.push(searchFailure);
+  for (const reviewFailure of getPackageReviewConfigFailures(config)) failures.push(reviewFailure);
   const fixedPaths = ['inbox','projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge', 'archive', 'memory', 'templates'];
   for (const name of fixedPaths) {
     if (psNe(psString(get('paths', name)), name)) { failures.push('fixed v1 path mappings'); break; }
@@ -1426,6 +1427,35 @@ export function getPackageSearchConfigFailures(config) {
   const valid = property.name === 'search' && isPsObject(value) && !Array.isArray(value)
     && Object.entries(value).every(([key, item]) => key === 'autoContext' && typeof item === 'boolean');
   return valid ? [] : ['search settings'];
+}
+
+const REVIEW_INTEGERS = Object.freeze({ intervalDays: [7, 365], windowHours: [1, 168], firstRunDays: [1, 365] });
+const REVIEW_MODEL = /^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\[1m\])?$/u;
+
+/**
+ * Optional top-level `review` (the monthly brain-review): absent, or an object holding only the
+ * accepted properties with valid values (the rule of isValidReviewConfig in lib/validate.mjs and
+ * testBrainReviewConfiguration in the doctor).
+ */
+export function getPackageReviewConfigFailures(config) {
+  const property = config === null || config === undefined || !isPsObject(config) ? null : psProperty(config, 'review');
+  if (property === null) return [];
+  const value = property.value;
+  const valid = property.name === 'review' && isPsObject(value) && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => {
+      if (key === 'enabled' || key === 'checkpointBeforeApply') return typeof item === 'boolean';
+      if (Object.hasOwn(REVIEW_INTEGERS, key)) return Number.isInteger(item) && item >= REVIEW_INTEGERS[key][0] && item <= REVIEW_INTEGERS[key][1];
+      if (key === 'proposeModel' || key === 'verifyModel') return typeof item === 'string' && REVIEW_MODEL.test(item);
+      if (key === 'effort') return ['low', 'medium', 'high', 'xhigh', 'max'].includes(item);
+      if (key === 'fiveHourLimit' || key === 'weeklyLimit') return typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= 100;
+      if (key === 'estimatedWeeklyPercent') return typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 100;
+      if (key === 'gateCommand') {
+        return Array.isArray(item) && item.length >= 1 && item.length <= 32
+          && item.every((part) => typeof part === 'string' && part.length >= 1 && part.length <= 2048 && !/[\u0000-\u001f\u007f]/u.test(part));
+      }
+      return false;
+    });
+  return valid ? [] : ['review settings'];
 }
 
 export function getPackageSecretsConfigFailures(config) {

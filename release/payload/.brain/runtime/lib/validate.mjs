@@ -635,6 +635,52 @@ export function searchSettings(config) {
   return { ...SEARCH_DEFAULTS, ...block };
 }
 
+// Optional top-level `review` block (the monthly brain-review; see claude/adapter.mjs): every property
+// optional; absent properties use REVIEW_DEFAULTS. `gateCommand` (no default) is the usage command the
+// review runs before a model stage: an argument array whose program prints the plan usage as JSON. The
+// same rule is in brain-common.mjs (doctor) and scripts/lib/package-common.mjs (installer and updater).
+export const REVIEW_DEFAULTS = Object.freeze({
+  enabled: false,
+  intervalDays: 28,
+  windowHours: 24,
+  firstRunDays: 30,
+  proposeModel: 'opus',
+  verifyModel: 'opus',
+  effort: 'medium',
+  fiveHourLimit: 70,
+  weeklyLimit: 92,
+  estimatedWeeklyPercent: 8,
+  checkpointBeforeApply: true,
+});
+export const REVIEW_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+export const REVIEW_REQUIREMENT = 'review must be absent or contain only enabled and checkpointBeforeApply (booleans), intervalDays (7-365), windowHours (1-168), and firstRunDays (1-365) as integers, proposeModel and verifyModel (Claude model aliases or IDs), effort (low, medium, high, xhigh, or max), fiveHourLimit and weeklyLimit (above 0, at most 100), estimatedWeeklyPercent (0-100), and gateCommand (1 to 32 non-empty single-line strings)';
+const REVIEW_INTEGER_RANGES = Object.freeze({ intervalDays: [7, 365], windowHours: [1, 168], firstRunDays: [1, 365] });
+const CLAUDE_MODEL_PATTERN = /^(?:opus|sonnet|haiku|fable|claude-[a-z0-9-]+)(?:\[1m\])?$/u;
+
+export function isValidReviewConfig(value) {
+  if (!plainObject(value)) return false;
+  return Object.entries(value).every(([key, item]) => {
+    if (key === 'enabled' || key === 'checkpointBeforeApply') return typeof item === 'boolean';
+    if (Object.hasOwn(REVIEW_INTEGER_RANGES, key)) return Number.isInteger(item) && item >= REVIEW_INTEGER_RANGES[key][0] && item <= REVIEW_INTEGER_RANGES[key][1];
+    if (key === 'proposeModel' || key === 'verifyModel') return typeof item === 'string' && CLAUDE_MODEL_PATTERN.test(item);
+    if (key === 'effort') return REVIEW_EFFORTS.includes(item);
+    if (key === 'fiveHourLimit' || key === 'weeklyLimit') return typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= 100;
+    if (key === 'estimatedWeeklyPercent') return typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 100;
+    if (key === 'gateCommand') {
+      return Array.isArray(item) && item.length >= 1 && item.length <= 32
+        && item.every((part) => typeof part === 'string' && part.length >= 1 && part.length <= 2_048 && !/[\u0000-\u001f\u007f]/u.test(part));
+    }
+    return false;
+  });
+}
+
+// The effective review settings: configured values when the block is valid, defaults otherwise.
+export function reviewSettings(config) {
+  const block = config?.review;
+  if (block === undefined || !isValidReviewConfig(block)) return { ...REVIEW_DEFAULTS };
+  return { ...REVIEW_DEFAULTS, ...block };
+}
+
 export function assertAcceptedConfig(config) {
   if (!plainObject(config)) throw new TypeError('Configuration must be a JSON object.');
   const modelPattern = /^[A-Za-z0-9._~-]+\/\S+$/u;
@@ -682,6 +728,7 @@ export function assertAcceptedConfig(config) {
     [config.secrets === undefined || (exactKeys(config.secrets, ['mode']) && SECRETS_MODES.includes(config.secrets.mode)), 'secrets must be absent or contain only mode "block" or "vault"'],
     [config.maintenance === undefined || isValidMaintenanceConfig(config.maintenance), MAINTENANCE_REQUIREMENT],
     [config.search === undefined || isValidSearchConfig(config.search), SEARCH_REQUIREMENT],
+    [config.review === undefined || isValidReviewConfig(config.review), REVIEW_REQUIREMENT],
     [Object.keys(FIXED_PATHS).every((key) => config.paths?.[key] === FIXED_PATHS[key])
       && Object.keys(config.paths ?? {}).length === Object.keys(FIXED_PATHS).length, 'v1 path mappings must use the fixed portable folder names'],
   ];

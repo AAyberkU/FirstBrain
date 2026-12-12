@@ -41,7 +41,7 @@ same vault. The Claude Code control plane is:
   only when the user invokes them.
 - `.brain/runtime/claude/adapter.mjs` is the only Claude Code event and CLI integration point.
   `.brain/runtime/claude/brain-claude.mjs` is its entry with the subcommands `hook`, `worker`,
-  `compile`, `verify`, `backfill`, `keywords`, and `search-report`.
+  `compile`, `verify`, `backfill`, `keywords`, `search-report`, and `review`.
 
 `CLAUDE.md` and `.claude/` are package-managed like `AGENTS.md` and `.kilo/`. Machine-local
 `CLAUDE.local.md` and `.claude/settings.local.json` are user-owned and ignored by the payload
@@ -281,7 +281,9 @@ one recoverable transaction through `persistKnowledgeReview` in `knowledge-store
 compilation (index links, content safety with `secrets.mode`, slug and title identity, atomic writes)
 without a processed-daily pair, so the ledger is never changed. Every existing slug it upserts or
 retires is bound to the content SHA-256 read when the review is planned and checked again under the
-`compiled-knowledge` lock and at promotion; a new slug requires expected absence. The plan digest covers
+`compiled-knowledge` lock and at promotion; a new slug requires expected absence. An API caller (the
+brain-review) may pass `archivePaths` to keep a byte-exact copy of each retired note under `archive/`
+in the same transaction. The plan digest covers
 the file and those hashes, so `--expect-plan` refuses unless every touched note is exactly as `plan`
 saw it. Source digests must be recorded provenance: a digest in a current compiled note or recorded for
 a compiled summary in `memory/processed-daily.json` (`review:` pairs excluded); review upserts write
@@ -685,3 +687,96 @@ thread entry of `memory/threads.md` (its own note, key `memory/threads.md#<id>`)
   plan read (notes changed since the plan are skipped and reported), keeps each note's `updated` date,
   and writes the undo review. `keywords status` counts notes with and without keywords. Every
   `brain-claude.mjs` command but `hook` and `worker` accepts `--vault <path>`.
+
+### Monthly brain-review
+
+`brain-claude.mjs review` (Claude Code only; engine in the brain-review section of
+`claude/adapter.mjs`) is a model-driven audit of the vault. Every judgement is made by the model;
+the scripts collect inputs, check shapes, bind changes to bytes, back up, apply, and report.
+
+- Inputs (read-only): the daily entries since the end of the last applied review's window (the first
+  review reads `review.firstRunDays`, default 30; `review:` audit entries excluded), every active
+  thread with its last three touches across all daily files, `memory/rules.md`, `memory/profile.md`,
+  every compiled note, `projects/*.md`, the generated person blocks, `decisions/`, `goals/`, `inbox/`
+  (without earlier review reports), per independent workspace repository the commit subjects since
+  the window start and the branch line of `git status` (read-only `git log`/`git status`), and, for
+  the rules batch only, the user's own messages since the window start from the Claude Code session
+  logs whose session key appears in the window's entries. Messages are read transiently through the
+  adapter's log reader (human user text only: no assistant text, tool output, meta, or synthetic
+  turns), shorter ones (under 12 characters), slash commands, and synthetic prompts are dropped, each
+  is clipped to 600 characters with credentials redacted, and over the 110,000-character budget
+  sessions contribute in turn, newest first. Every item has a stable evidence ID: `e:<date>:<n>`
+  entries, `g:<repo>:<sha>` commits, `m:<n>` messages, `n:<path>` notes, and `t:<id>` threads.
+- Proposal stage: one isolated, tool-less `claude -p` call per batch (`review.proposeModel`, default
+  `opus`, `review.effort`, default `medium`, a strict JSON schema with the batch's kinds and, when it
+  fits the command line, its targets): threads (`thread-resolve`, `thread-update`, `thread-open`);
+  rules and profile (`rule-add` backed by the user's own words in two sessions or one explicit
+  request, `rule-fix`, `rule-move` of topic- or project-specific rules to a `projects/`, `areas/`, or
+  `resources/` note with a one-line pointer left in `memory/rules.md`, `profile-fix`); project notes
+  in batches of about 110,000 characters (`project-status`, status and next-step lines only, with the
+  entries naming the project, matching threads, and the matching repository's commits); person
+  blocks (`person-fix`, the complete corrected profile); and compiled knowledge in topic batches of
+  about 150,000 characters (`knowledge-fix`, `knowledge-merge`, `knowledge-retire`), where a note's
+  topic is its tag shared by the most notes, with the recent entries on the batch's tags. Text changes
+  are exact `find`/`replace` edits that must match once. Shape checks reject unknown kinds, targets
+  outside the batch, evidence IDs that are not in the batch input, moves outside the three roots, and
+  over-long or multi-line fields; at most 15 to 40 proposals per batch.
+- Verifier stage: proposals of one category are packed into batches of about 110,000 characters for
+  `review.verifyModel` (default `opus`) with a prompt that tries to refute each one. Each proposal
+  carries its current target text (or the text around each edit), the change, the evidence the system
+  resolved from its own inputs (never the proposer's quotes), and context (the latest updates of the
+  thread, the full notes of a merge, the whole rules file). A missing verdict counts as refuted.
+- Plan: surviving proposals in ID order, at most one change per thread, note, or person; edits are
+  applied to working copies and a proposal whose edit no longer matches exactly once is skipped. The
+  plan is bound to the bytes read: SHA-256 of every user-owned file, content SHA-256 of every touched
+  compiled note, and the generated-block SHA-256 of every person note. It is validated by the thread
+  and knowledge review planners (dry runs), the person-block planner, and the persistence content
+  checks; a failing part drops its proposals with a reason, and a retirement whose source digests
+  would be recorded nowhere afterwards is dropped because it could not be undone.
+- Apply (not in `--dry-run`), all at the end, after every stage finished: an optional manual Brain-root
+  checkpoint through the installed checkpoint script (`review.checkpointBeforeApply`, default true),
+  then the undo bundle (the exact prior bytes or absence of every file the plan may touch), then the
+  thread review (`applyThreadReview`, with its undo review), the knowledge review (`applyKnowledgeReview`
+  with hash bindings and its undo review; every retired note, a merge source included, is first copied
+  byte for byte to `archive/knowledge/<date>/<slug>.md` in the same transaction), the person blocks (the compile store's `upsert-person` with
+  block preconditions), the user-owned files (`memory/rules.md`, `memory/profile.md`, project notes,
+  and rule-move targets, one `transactionalWriteFiles` transaction with SHA-256 or expected-absence
+  preconditions), and the report note `inbox/brain-review/<date>.md` (expected absent). The report's
+  transaction also moves the previous run's report to `archive/brain-review/` when it still has exactly
+  the bytes the review wrote (its SHA-256 is kept in the review state); an edited report stays in the
+  inbox, so doctor's `Inbox note age` row does not fill up with unread reports. Each step
+  records its outcome in the run record; a failed step is reported and the others still run. The
+  review never writes `AGENTS.md`, `CLAUDE.md`, `.brain/` (except its state), `.claude/`, `secrets/`,
+  `workspace/`, `journal/`, or `memory/daily/` other than the thread review's audit entry, and never
+  deletes a file without keeping it: retired notes and moved reports are copied to `archive/` first.
+- Undo: `review undo [--run <id>]` restores user-owned files, person notes, the report, archived copies,
+  and moved reports byte for byte when they still hold exactly what the run wrote (a file changed since
+  is listed and left alone), and applies the knowledge and thread undo reviews; afterwards each restored
+  note and the knowledge index whose content equals its backup gets the backup bytes back, so an undo
+  right after a run is byte-exact.
+- Resume: the structured answer of each model call is cached under the SHA-256 of its exact request
+  (prompt version, stage, model, effort, system prompt, schema, and input). A run interrupted or
+  failed before apply has applied nothing; the next run of the same kind (or the scheduled check, for
+  a non-dry run) resumes the run record and asks the model again only for batches whose input changed.
+  A run interrupted during apply continues with its unfinished steps.
+- Report and notices: the report lists counts per category (proposed, invalid, refuted, kept, applied,
+  skipped), every applied, refuted, and skipped proposal with its reason and evidence IDs, the rejected
+  model output, token usage (calls, input, cache, output, cost as reported by the CLI), and the plan
+  usage before and after. A one-shot `review-notice.json` (done, postponed, postponed twice, failed)
+  is claimed at the next session start and shown in `## Brain notices` and as a system message; a run
+  whose process died while running is reported there once as interrupted.
+- Usage gate and schedule: `review.gateCommand` prints the plan usage (`five_hour` and `seven_day`, each
+  with `utilization` and `resets_at`). `review run` checks it and needs `--force` when the 5-hour usage
+  is at or above `review.fiveHourLimit` (70), the weekly usage plus the estimated cost reaches
+  `review.weeklyLimit` (92), or there is no reading. `review check` (no model call) runs hourly from
+  `review register-schedule` (a per-user Windows task through `conhost.exe --headless` that never wakes
+  the computer and ignores a new instance while one runs; launchd and cron are printed for macOS and
+  Linux). With `review.enabled`, it starts a run when one is due (`review.intervalDays` after the last
+  applied run, less the window) or interrupted, the time is inside `review.windowHours` before the
+  weekly reset, and the gate shows room; a known future reset spares the gate call until the window
+  opens. A weekly shortfall, or a 5-hour shortfall in the last hour of the window, postpones the run
+  to the next week's window with a notice, and the second postponement in a row asks the user to start
+  it by hand. Three hours after a failed run it tries again. The cost estimate is the last measured
+  weekly increase, scaled to a run without cached answers, plus 20% (`review.estimatedWeeklyPercent`
+  until then). `review estimate` prints the batch sizes and the estimated input tokens without a model
+  call, and `review status` the state.

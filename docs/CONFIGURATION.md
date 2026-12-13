@@ -208,6 +208,46 @@ without a data step.
   scheduled runs never start on it and a manual run needs `--force`. FirstBrain ships no usage reader
   of its own.
 
+## Keep-warm
+
+```json
+{
+  "keepWarm": {
+    "maxHours": null,
+    "weeklyLimitPercent": null,
+    "wakeBeforeExpiryMinutes": 5,
+    "pollSeconds": 30
+  }
+}
+```
+
+The optional top-level `keepWarm` block holds the limits of the `brain-keepwarm` skill (Claude Code
+only; see "Keep-warm" in `docs/ARCHITECTURE.md`). It does not turn anything on: keep-warm stays off
+until it is turned on in a session (`keepwarm.mjs on`, through the skill), and only for that session.
+The block and each property may be absent; an absent property uses the default shown. Any other
+property or an invalid value fails the accepted contract (runtime startup, the installer and updater,
+and doctor validate it alike); the payload configuration omits the block, so existing configurations
+stay valid without a data step. The running timer re-reads the block on every tick, so a change
+applies at once; an invalid block falls back to the defaults (and doctor reports it).
+
+- `maxHours` (`null`, or a number above 0 and at most 720; default `null`, no limit): keep-warm turns
+  itself off this many hours after it was turned on.
+- `weeklyLimitPercent` (`null`, or a percent above 0 and at most 100; default `null`, no brake): when a
+  ping is due, keep-warm first reads the plan usage with `brain-claude.mjs usage --json` and turns
+  itself off instead of pinging when the weekly (`seven_day`) utilization is at or above this
+  percent. A reading that fails, times out, is unreadable, or comes from a vault without the `usage`
+  command is unknown, and an unknown reading never decides anything: the brake is simply not applied
+  and the ping goes ahead under the other rules. `keepwarm.mjs status` shows the last reading.
+- `wakeBeforeExpiryMinutes` (1 through 30; default 5): the ping is sent this many minutes before the
+  cache would expire. Keep it well above `pollSeconds`.
+- `pollSeconds` (5 through 300, an integer; default 30): how often the background timer reads the end of
+  the session transcript.
+
+Cost: each ping is one small request that reads the whole cached conversation at the cache-read price
+plus a one-character answer. It saves money only when the session would otherwise sit idle past the
+one-hour cache lifetime and then continue (a cold cache is written again at the cache-write price); a
+session you will not come back to gains nothing from it.
+
 ## Scope and persistence
 
 `scope.work` and `scope.personal` are both true. `memory.candidateQueue` and

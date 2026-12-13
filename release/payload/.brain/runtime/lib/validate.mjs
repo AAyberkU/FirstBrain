@@ -681,6 +681,38 @@ export function reviewSettings(config) {
   return { ...REVIEW_DEFAULTS, ...block };
 }
 
+// Optional top-level `keepWarm` block (the brain-keepwarm skill; see claude/keepwarm.mjs): every
+// property optional; absent properties use KEEPWARM_DEFAULTS. `maxHours` and `weeklyLimitPercent` are
+// null (no limit, the default) or a number. The block holds limits only: keep-warm itself is off until
+// it is turned on in a session. The same rule is in brain-common.mjs (doctor) and
+// scripts/lib/package-common.mjs (installer and updater).
+export const KEEPWARM_DEFAULTS = Object.freeze({
+  maxHours: null,
+  weeklyLimitPercent: null,
+  wakeBeforeExpiryMinutes: 5,
+  pollSeconds: 30,
+});
+export const KEEPWARM_REQUIREMENT = 'keepWarm must be absent or contain only maxHours (null, or above 0 and at most 720), weeklyLimitPercent (null, or above 0 and at most 100), wakeBeforeExpiryMinutes (1-30), and pollSeconds (an integer from 5 through 300)';
+
+export function isValidKeepWarmConfig(value) {
+  if (!plainObject(value)) return false;
+  const limit = (item, max) => item === null || (typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= max);
+  return Object.entries(value).every(([key, item]) => {
+    if (key === 'maxHours') return limit(item, 720);
+    if (key === 'weeklyLimitPercent') return limit(item, 100);
+    if (key === 'wakeBeforeExpiryMinutes') return typeof item === 'number' && Number.isFinite(item) && item >= 1 && item <= 30;
+    if (key === 'pollSeconds') return Number.isInteger(item) && item >= 5 && item <= 300;
+    return false;
+  });
+}
+
+// The effective keep-warm settings: configured values when the block is valid, defaults otherwise.
+export function keepWarmSettings(config) {
+  const block = config?.keepWarm;
+  if (block === undefined || !isValidKeepWarmConfig(block)) return { ...KEEPWARM_DEFAULTS };
+  return { ...KEEPWARM_DEFAULTS, ...block };
+}
+
 export function assertAcceptedConfig(config) {
   if (!plainObject(config)) throw new TypeError('Configuration must be a JSON object.');
   const modelPattern = /^[A-Za-z0-9._~-]+\/\S+$/u;
@@ -729,6 +761,7 @@ export function assertAcceptedConfig(config) {
     [config.maintenance === undefined || isValidMaintenanceConfig(config.maintenance), MAINTENANCE_REQUIREMENT],
     [config.search === undefined || isValidSearchConfig(config.search), SEARCH_REQUIREMENT],
     [config.review === undefined || isValidReviewConfig(config.review), REVIEW_REQUIREMENT],
+    [config.keepWarm === undefined || isValidKeepWarmConfig(config.keepWarm), KEEPWARM_REQUIREMENT],
     [Object.keys(FIXED_PATHS).every((key) => config.paths?.[key] === FIXED_PATHS[key])
       && Object.keys(config.paths ?? {}).length === Object.keys(FIXED_PATHS).length, 'v1 path mappings must use the fixed portable folder names'],
   ];

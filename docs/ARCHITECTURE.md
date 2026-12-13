@@ -39,6 +39,10 @@ same vault. The Claude Code control plane is:
 - `.claude/skills/brain-{capture,remember,status,doctor,compile,checkpoint}/SKILL.md` provide the
   commands. Capture, remember, compile, and checkpoint set `disable-model-invocation: true`, so they run
   only when the user invokes them.
+- `.claude/skills/brain-keepwarm/SKILL.md` is the optional keep-warm mode. Its frontmatter registers
+  its own `Stop` (background, `asyncRewake`) and `SessionEnd` hooks, which run
+  `node "${CLAUDE_PROJECT_DIR}/.brain/runtime/claude/keepwarm.mjs" hook` only in a session where the
+  skill was loaded; the shared `.claude/settings.json` does not register them (see "Keep-warm").
 - `.brain/runtime/claude/adapter.mjs` is the only Claude Code event and CLI integration point.
   `.brain/runtime/claude/brain-claude.mjs` is its entry with the subcommands `hook`, `worker`,
   `compile`, `verify`, `backfill`, `keywords`, `search-report`, and `review`.
@@ -780,3 +784,52 @@ the scripts collect inputs, check shapes, bind changes to bytes, back up, apply,
   weekly increase, scaled to a run without cached answers, plus 20% (`review.estimatedWeeklyPercent`
   until then). `review estimate` prints the batch sizes and the estimated input tokens without a model
   call, and `review status` the state.
+
+### Keep-warm
+
+`.brain/runtime/claude/keepwarm.mjs` (Claude Code only) keeps the main conversation's one-hour prompt
+cache warm while the session sits idle. It is off by default and never turns itself on.
+
+- Registration: the `brain-keepwarm` skill's frontmatter declares a `Stop` hook with
+  `asyncRewake: true` (a long `timeout`, `rewakeMessage: "[keep-warm]"`) and a `SessionEnd` hook, both
+  `node "${CLAUDE_PROJECT_DIR}/.brain/runtime/claude/keepwarm.mjs" hook`. Claude Code substitutes the
+  project-directory placeholder in skill hooks as in settings hooks and runs the command through its
+  hook shell (`sh` on macOS and Linux, Git Bash or PowerShell on Windows), so the same line works on
+  every platform. Skill hooks exist only after the skill loaded in the session and are dropped at
+  `/clear` and `/resume`, so a resumed session loads the skill again.
+- State: `on`, `off`, and `status` (run by the skill through the Bash tool; the session is
+  `CLAUDE_CODE_SESSION_ID`, or `--session <id>`) write `<os tmp>/firstbrain-keepwarm/<session>.json`
+  (on/off, when it was turned on, ping count, the pending self-check, the last usage reading, and why
+  it stopped). The running timer writes `<session>.live` (its pid, last tick, and the next planned
+  ping) on every tick. Nothing is written to the vault, and the session ID must be a plain token.
+- Timer: at the end of every turn the `Stop` hook starts in the background. When keep-warm is off for
+  the session it exits at once. Otherwise it takes over the `.live` file (the newest timer wins and
+  older ones exit) and every `keepWarm.pollSeconds` reads the end of the session transcript (1 MB,
+  growing to 64 MB until two finished requests are found): each main-conversation `api-request` line
+  gives a request start and its cache lifetime (the TTL of its last cache breakpoint), the usage on
+  the assistant line after it says it finished, side requests (compaction, titles) and subagent lines
+  are skipped, and a `compact_boundary` marks the next request as compacted. The session is busy while
+  the newest request has no usage yet (within its lifetime) or the newest main message is an assistant
+  `tool_use`.
+- Ping: when the session is idle and the last request's cache expires within
+  `keepWarm.wakeBeforeExpiryMinutes`, the hook records the ping (count, time, and the prompt size the
+  next request must read from the cache), writes `ping` to stderr, and exits with code 2; Claude Code
+  wakes Claude with `[keep-warm] ping` and the skill tells Claude to answer exactly `.`. That request
+  reads the conversation from the cache and restarts its lifetime; its `Stop` hook starts the next
+  timer. Within 5 seconds of expiry, or after it, the cache is treated as cold: the timer ends without
+  a ping and keep-warm stays on for the next turn.
+- Safety stops: the hook turns keep-warm off and wakes Claude once with `[keep-warm] stopped: <reason>`
+  when the last request's cache lifetime is 5 minutes or there is no cache breakpoint, when the first
+  request after a ping (unless compacted, within 10 minutes, for a prompt of at least 2,048 tokens)
+  read less than 90% of the expected prompt from the cache, when `keepWarm.maxHours` passed since it
+  was turned on, or when the weekly brake fires. `SessionEnd` deletes the session's state, so a timer
+  left running ends at its next tick and never pings the next conversation of the same process.
+- Weekly brake: only with `keepWarm.weeklyLimitPercent` set, and only when a ping is due, the hook runs
+  `brain-claude.mjs usage --json` (60-second timeout) through an injectable reader. A `seven_day`
+  utilization at or above the limit stops keep-warm; a failure, a missing command, or unreadable output
+  is unknown and the brake is not applied.
+- Headless use: `claude -p` waits for background hooks, so a print-mode session with keep-warm on stays
+  open until the timer ends (in a test with Claude Code 2.1.346 the skill's `SessionEnd` hook did not
+  run in print mode either). Keep-warm is meant for interactive sessions.
+- Maintainer testing: `FIRSTBRAIN_KEEPWARM_TEST_TTL_MINUTES` in Claude Code's environment pretends the
+  cache lasts that many minutes and lifts the 5-minute stop.

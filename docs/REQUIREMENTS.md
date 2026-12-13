@@ -274,6 +274,11 @@
   rule candidates. Scheduled runs need `review.enabled`, a due run, the window before the weekly
   usage reset, and room in the configured usage gate; a manual run without room needs `--force`.
   `review undo` reverses a whole run.
+- Keep-warm (Claude Code, the `brain-keepwarm` skill) is off by default, never turns itself on, and is
+  turned on for one session at a time. It writes no vault file (state lives in the OS temporary
+  folder), never pings a busy session or an already expired cache, and turns itself off on a 5-minute
+  cache, a ping that missed the cache, the session end, `keepWarm.maxHours`, or the optional weekly
+  brake (`keepWarm.weeklyLimitPercent`); an unknown usage reading never applies the brake.
 
 ## Git and synchronization
 

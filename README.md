@@ -209,6 +209,14 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   and person profiles. `brain-claude.mjs review run --dry-run` shows the plan first; `review undo`
   reverses a whole run. An hourly scheduled check (no model) starts it every four weeks in the
   window before your weekly usage reset, only when the usage gate you configure shows room.
+- **Keep-warm** (optional, Claude Code, off by default): `/brain-keepwarm` keeps an idle session's
+  one-hour prompt cache warm, for example while background agents run for hours. While you have it
+  on, a background hook wakes Claude with a tiny ping a few minutes before the cache would expire;
+  Claude answers "." and the cache lifetime restarts. Each ping is a small request that re-reads the
+  cached conversation, so it saves money only when the session would otherwise sit idle past the
+  cache lifetime and then continue. It turns itself off on a 5-minute cache, a ping that missed the
+  cache, the session end, an optional hour limit, or an optional weekly usage brake, and never pings
+  a busy session or an already expired cache.
 - **Bulk review tools**: `thread-review.mjs` and `knowledge-review.mjs` apply reviewed batches of
   thread or knowledge changes without a model call, with plan, apply, and undo.
 - **Obsidian-compatible**: the vault is plain Markdown with no harness-specific format.

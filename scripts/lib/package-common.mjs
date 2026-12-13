@@ -910,6 +910,7 @@ export function assertPackageConfig(targetRoot) {
   for (const maintenanceFailure of getPackageMaintenanceConfigFailures(config)) failures.push(maintenanceFailure);
   for (const searchFailure of getPackageSearchConfigFailures(config)) failures.push(searchFailure);
   for (const reviewFailure of getPackageReviewConfigFailures(config)) failures.push(reviewFailure);
+  for (const keepWarmFailure of getPackageKeepWarmConfigFailures(config)) failures.push(keepWarmFailure);
   const fixedPaths = ['inbox','projects', 'areas', 'resources', 'people', 'goals', 'decisions', 'journal', 'knowledge', 'archive', 'memory', 'templates'];
   for (const name of fixedPaths) {
     if (psNe(psString(get('paths', name)), name)) { failures.push('fixed v1 path mappings'); break; }
@@ -1456,6 +1457,27 @@ export function getPackageReviewConfigFailures(config) {
       return false;
     });
   return valid ? [] : ['review settings'];
+}
+
+/**
+ * Optional top-level `keepWarm` (the brain-keepwarm skill's limits): absent, or an object holding only
+ * the accepted properties with valid values (the rule of isValidKeepWarmConfig in lib/validate.mjs and
+ * testBrainKeepWarmConfiguration in the doctor).
+ */
+export function getPackageKeepWarmConfigFailures(config) {
+  const property = config === null || config === undefined || !isPsObject(config) ? null : psProperty(config, 'keepWarm');
+  if (property === null) return [];
+  const value = property.value;
+  const limit = (item, max) => item === null || (typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= max);
+  const valid = property.name === 'keepWarm' && isPsObject(value) && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => {
+      if (key === 'maxHours') return limit(item, 720);
+      if (key === 'weeklyLimitPercent') return limit(item, 100);
+      if (key === 'wakeBeforeExpiryMinutes') return typeof item === 'number' && Number.isFinite(item) && item >= 1 && item <= 30;
+      if (key === 'pollSeconds') return Number.isInteger(item) && item >= 5 && item <= 300;
+      return false;
+    });
+  return valid ? [] : ['keep-warm settings'];
 }
 
 export function getPackageSecretsConfigFailures(config) {

@@ -662,6 +662,22 @@ export function testBrainReviewConfiguration(value) {
   });
 }
 
+// Optional `keepWarm` block (the same rule and text as isValidKeepWarmConfig and KEEPWARM_REQUIREMENT in
+// lib/validate.mjs).
+export const BRAIN_KEEPWARM_REQUIREMENT = 'keepWarm must be absent or contain only maxHours (null, or above 0 and at most 720), weeklyLimitPercent (null, or above 0 and at most 100), wakeBeforeExpiryMinutes (1-30), and pollSeconds (an integer from 5 through 300)';
+
+export function testBrainKeepWarmConfiguration(value) {
+  if (!isPlainObject(value)) return false;
+  const limit = (item, max) => item === null || (typeof item === 'number' && Number.isFinite(item) && item > 0 && item <= max);
+  return Object.entries(value).every(([key, item]) => {
+    if (key === 'maxHours') return limit(item, 720);
+    if (key === 'weeklyLimitPercent') return limit(item, 100);
+    if (key === 'wakeBeforeExpiryMinutes') return typeof item === 'number' && Number.isFinite(item) && item >= 1 && item <= 30;
+    if (key === 'pollSeconds') return Number.isInteger(item) && item >= 5 && item <= 300;
+    return false;
+  });
+}
+
 // The effective maintenance settings; an absent or invalid block (reported by Accepted configuration)
 // uses the defaults.
 export function getBrainMaintenanceSettings(config) {
@@ -719,6 +735,8 @@ export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0'
   if (search && !testBrainSearchConfiguration(search.value)) failures.push(BRAIN_SEARCH_REQUIREMENT);
   const review = psProperty(config, 'review');
   if (review && !testBrainReviewConfiguration(review.value)) failures.push(BRAIN_REVIEW_REQUIREMENT);
+  const keepWarm = psProperty(config, 'keepWarm');
+  if (keepWarm && !testBrainKeepWarmConfiguration(keepWarm.value)) failures.push(BRAIN_KEEPWARM_REQUIREMENT);
   for (const name of BRAIN_PATHS) {
     if (psNe(psString(g('paths', name)), name)) { failures.push('v1 path mappings must be fixed'); break; }
   }

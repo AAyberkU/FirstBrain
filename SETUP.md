@@ -311,6 +311,24 @@ first, `unregister-schedule` removes it). The check never starts a model call ou
 without room in the usage gate; the next session start says when a review finished, was postponed,
 failed, or was interrupted.
 
+### Keep-warm (optional)
+
+Keeps an idle session's one-hour prompt cache warm, for example while background agents run for
+hours (see `docs/ARCHITECTURE.md`, "Keep-warm"). It is off until you turn it on, and only for the
+current session. Ask Claude to "turn keep-warm on" (or run `/brain-keepwarm`); the skill runs:
+
+```sh
+node .brain/runtime/claude/keepwarm.mjs on       # this session only; the timer starts when the reply ends
+node .brain/runtime/claude/keepwarm.mjs status   # on/off, pings sent, timer, next ping, last usage reading
+node .brain/runtime/claude/keepwarm.mjs off
+```
+
+While it is on, Claude sees `[keep-warm] ping` a few minutes before the cache would expire and answers
+`.`; `[keep-warm] stopped: <reason>` means it turned itself off. After `/clear` or a resume, load the
+skill again. Optional limits (`keepWarm.maxHours`, `keepWarm.weeklyLimitPercent`, both off by default)
+are in `docs/CONFIGURATION.md`. Each ping is a small request that re-reads the cached conversation, so
+it pays off only when the session would otherwise idle past the cache lifetime and then continue.
+
 ### Recommended machine-local settings (not part of the package)
 
 These are local to your machine. The package never writes them, and the installer and updater never

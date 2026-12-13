@@ -160,6 +160,17 @@
         }
       }
     },
+    "keepWarm": {
+      "description": "Optional limits of the brain-keepwarm skill (Claude Code). Keep-warm is off until it is turned on in a session; each property is optional and defaults to the value in its description.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxHours": { "description": "Keep-warm turns itself off this many hours after it was turned on (default null: no limit).", "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 720 },
+        "weeklyLimitPercent": { "description": "Keep-warm turns itself off instead of pinging when the weekly plan usage is at or above this percent (default null: no brake). An unreadable usage reading never applies the brake.", "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100 },
+        "wakeBeforeExpiryMinutes": { "description": "Minutes before the cache expires at which the ping is sent (default 5).", "type": "number", "minimum": 1, "maximum": 30 },
+        "pollSeconds": { "description": "How often the background timer checks the transcript (default 30).", "type": "integer", "minimum": 5, "maximum": 300 }
+      }
+    },
     "secrets": {
       "description": "Optional. block (default when absent) rejects credential material in persisted text; vault keeps credentials in secrets/ and redacts them from generated memory.",
       "type": "object",

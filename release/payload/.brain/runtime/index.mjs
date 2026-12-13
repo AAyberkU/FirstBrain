@@ -6,6 +6,7 @@ export { DEFAULT_LANGUAGE, LANGUAGE_REQUIREMENT, isValidLanguage, replyLanguageL
 export * as identity from './lib/identity.mjs';
 export { MAINTENANCE_DEFAULTS, MAINTENANCE_REQUIREMENT, isValidMaintenanceConfig, maintenanceSettings } from './lib/validate.mjs';
 export { REVIEW_DEFAULTS, REVIEW_EFFORTS, REVIEW_REQUIREMENT, isValidReviewConfig, reviewSettings } from './lib/validate.mjs';
+export { KEEPWARM_DEFAULTS, KEEPWARM_REQUIREMENT, isValidKeepWarmConfig, keepWarmSettings } from './lib/validate.mjs';
 export { KNOWLEDGE_KEYWORD_LIMITS, SEARCH_DEFAULTS, SEARCH_REQUIREMENT, isValidSearchConfig, searchSettings, validateKnowledgeKeywords } from './lib/validate.mjs';
 export { BACKUP_CONFIG_REQUIREMENT, SUMMARY_LIMITS, assertAcceptedConfig, isSafeBackupRemoteName, isSafeBackupUrl, isValidBackupConfig, assertSafePersistentContent, assertSafePersistentText, fitSummaryToLimits, validateKnowledge, validateKnowledgeOperation, validateKnowledgeSlug, validatePerson, validatePersonName, validateSummary } from './lib/validate.mjs';
 export { BACKUP_STATE_FILE, backupPushArguments, backupPushFailureReason, checkRemotePolicy, createCheckpoint, planWorkspaceIgnoreBlock, pushBackup, syncWorkspaceIgnoreBlock } from './git-checkpoint.mjs';

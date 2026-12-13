@@ -20,10 +20,20 @@
 //              [--verify-model <m>] [--effort <e>] [--concurrency N]
 //   review estimate | status | check | undo [--run <id>] | register-schedule | unregister-schedule [--dry-run]
 //            The monthly brain-review (see the brain-review section of adapter.mjs): run starts or resumes a
-//            review now (it checks usage through review.gateCommand and needs --force when there is no
-//            room or no reading); --dry-run does everything except apply and writes the report and plan
+//            review now (it checks usage through review.gateCommand, or the built-in usage reader when
+//            that is absent, and needs --force when there is no room or no reading); --dry-run does everything except apply and writes the report and plan
 //            to the run directory only; estimate collects the inputs and prints the token estimate (no
 //            model call); check is the hourly scheduled check; undo reverses the last applied run.
+//   usage [--json]
+//            The Claude plan usage (five-hour and seven-day utilization and reset times) from the account
+//            usage endpoint Claude Code uses, read with Claude Code's own login (usage.mjs; the endpoint is
+//            undocumented and can change). Exit 1 when the reading is unknown. The token is never printed.
+//   usage gate [--wait SECONDS] [--stop-file PATH] [--five-hour PERCENT] [--weekly PERCENT]
+//            One JSON line; exit 0 go, 2 weekly at or above --weekly (92), 3 stop file (default
+//            .brain/runtime/state/usage-gate-stop), 4 five-hour at or above --five-hour (70) or unknown
+//            when --wait (default 0) ran out; with a wait it polls every 90 seconds.
+//   usage report [--days N] [--project TEXT] [--session ID] [--top N] [--json] [--root DIR]
+//            Read-only token attribution over the local Claude Code transcripts (token-report.mjs).
 // Every command but `hook` and `worker` accepts --vault <path> (default: the vault this file is in).
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -244,6 +254,66 @@ async function reviewCommand(root, argv) {
   }
 }
 
+const USAGE_USAGE = 'Usage: brain-claude.mjs usage [--json]\n'
+  + '       brain-claude.mjs usage gate [--wait SECONDS] [--stop-file PATH] [--five-hour PERCENT] [--weekly PERCENT]\n'
+  + '       brain-claude.mjs usage report [--days N] [--project TEXT] [--session ID] [--top N] [--json] [--root DIR]';
+
+function parseGateArguments(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = String(argv[index]);
+    if (!['--wait', '--stop-file', '--five-hour', '--weekly'].includes(argument)) return { error: `Unknown argument: ${argument}` };
+    const value = argv[(index += 1)];
+    if (value === undefined) return { error: `Missing a value for ${argument}.` };
+    if (argument === '--wait') {
+      if (!/^[0-9]{1,6}$/u.test(String(value))) return { error: `Invalid --wait value '${value}'; expected whole seconds from 0.` };
+      options.waitSeconds = Number(value);
+    } else if (argument === '--stop-file') {
+      if (!String(value)) return { error: 'Empty value for --stop-file.' };
+      options.stopFile = path.resolve(String(value));
+    } else {
+      const number = Number(value);
+      if (!/^[0-9]+(?:\.[0-9]+)?$/u.test(String(value)) || !(number > 0 && number <= 100)) return { error: `Invalid ${argument} value '${value}'; expected a percent above 0 and at most 100.` };
+      options[argument === '--five-hour' ? 'fiveHourLimit' : 'weeklyLimit'] = number;
+    }
+  }
+  return { options };
+}
+
+async function usageCommandLine(root, argv) {
+  const [mode, ...rest] = argv;
+  const fail = (message) => {
+    process.stderr.write(`${message}\n${USAGE_USAGE}\n`);
+    return 2;
+  };
+  if (mode === 'gate') {
+    const parsed = parseGateArguments(rest);
+    if (parsed.error) return fail(parsed.error);
+    const { GATE_STOP_FILE, runUsageGate } = await import('./usage.mjs');
+    const { exitCode, result } = await runUsageGate({ stopFile: path.join(root, GATE_STOP_FILE), ...parsed.options });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return exitCode;
+  }
+  if (mode === 'report') {
+    const { buildTokenReport, formatTokenReport, parseTokenReportArguments } = await import('./token-report.mjs');
+    const parsed = parseTokenReportArguments(rest);
+    if (parsed.error) return fail(parsed.error);
+    try {
+      const report = await buildTokenReport(parsed.options);
+      process.stdout.write(`${parsed.options.json ? JSON.stringify(report, null, 1) : formatTokenReport(report).join('\n')}\n`);
+      return 0;
+    } catch (error) {
+      process.stdout.write(`USAGE REPORT: FAILED ${error?.code ?? 'FAILED'}\n`);
+      return 1;
+    }
+  }
+  if (argv.some((argument) => argument !== '--json')) return fail(`Unknown argument: ${argv.find((argument) => argument !== '--json')}`);
+  const { usageCommand } = await import('./usage.mjs');
+  const result = await usageCommand({ json: argv.includes('--json') });
+  process.stdout.write(`${result.lines.join('\n')}\n`);
+  return result.exitCode;
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -328,8 +398,12 @@ async function main() {
       const { root, rest } = vaultOption(args);
       return reviewCommand(root, rest);
     }
+    case 'usage': {
+      const { root, rest } = vaultOption(args);
+      return usageCommandLine(root, rest);
+    }
     default:
-      process.stderr.write('Usage: brain-claude.mjs hook|worker|compile|verify|backfill|keywords|search-report|review\n');
+      process.stderr.write('Usage: brain-claude.mjs hook|worker|compile|verify|backfill|keywords|search-report|review|usage\n');
       return 2;
   }
 }

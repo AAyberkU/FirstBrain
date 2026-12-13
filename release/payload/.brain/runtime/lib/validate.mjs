@@ -636,8 +636,9 @@ export function searchSettings(config) {
 }
 
 // Optional top-level `review` block (the monthly brain-review; see claude/adapter.mjs): every property
-// optional; absent properties use REVIEW_DEFAULTS. `gateCommand` (no default) is the usage command the
-// review runs before a model stage: an argument array whose program prints the plan usage as JSON. The
+// optional; absent properties use REVIEW_DEFAULTS. `gateCommand` (optional) is the usage command the
+// review runs before a model stage: an argument array whose program prints the plan usage as JSON; when
+// it is absent the review uses the built-in reader (claude/usage.mjs). The
 // same rule is in brain-common.mjs (doctor) and scripts/lib/package-common.mjs (installer and updater).
 export const REVIEW_DEFAULTS = Object.freeze({
   enabled: false,

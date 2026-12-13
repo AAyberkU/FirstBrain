@@ -154,8 +154,11 @@ function vault() {
   return copyVault(base, path.join(scratch, `v${counter}`));
 }
 
+// The built-in usage reader never runs in these tests: without a gate command the reading is unknown.
+const noPlanUsage = async () => ({ known: false, reason: 'no-credentials' });
+
 function options(extra = {}) {
-  return { clock, sessionsFolder: sessions, concurrency: 2, ...extra };
+  return { clock, sessionsFolder: sessions, concurrency: 2, readPlanUsage: noPlanUsage, ...extra };
 }
 
 function threadsAnswer(input) {
@@ -272,7 +275,13 @@ test('the usage gate output is read as known only when both windows are readable
   assert.deepEqual(known, { known: true, fiveHour: 40, weekly: 60, weeklyResetsAt: '2026-12-18T04:59:00.000Z', fiveHourResetsAt: '2026-12-17T12:00:00.000Z' });
   const fresh = await readReviewUsage(['gate'], { runGate: async () => ({ code: 0, stdout: JSON.stringify({ five_hour: { utilization: null, resets_at: null }, seven_day: { utilization: 12, resets_at: '2026-12-18T04:59:00Z' } }) }) });
   assert.equal(fresh.fiveHour, 0);
-  assert.deepEqual(await readReviewUsage(undefined), { known: false, reason: 'no-gate' });
+  // Without a gate command the built-in reader answers (usage.mjs; faked here).
+  assert.deepEqual(await readReviewUsage(undefined, { readPlanUsage: noPlanUsage }), { known: false, reason: 'built-in-no-credentials', source: 'built-in' });
+  assert.deepEqual(await readReviewUsage([], { readPlanUsage: async () => { throw new Error('boom'); } }), { known: false, reason: 'built-in-failed', source: 'built-in' });
+  const builtIn = await readReviewUsage(undefined, { readPlanUsage: async () => ({ known: true, fiveHour: 12, weekly: 34, weeklyResetsAt: '2026-12-18T04:59:00.000Z', fiveHourResetsAt: undefined, raw: {} }) });
+  assert.deepEqual(builtIn, { known: true, fiveHour: 12, weekly: 34, weeklyResetsAt: '2026-12-18T04:59:00.000Z', fiveHourResetsAt: undefined, source: 'built-in' });
+  // A configured command wins over the built-in reader.
+  assert.equal((await readReviewUsage(['gate'], { runGate: usageGate(40, 60), readPlanUsage: async () => { throw new Error('not called'); } })).fiveHour, 40);
   assert.equal((await readReviewUsage(['gate'], { runGate: async () => ({ code: 4, stdout: '{}' }) })).reason, 'gate-exit-4');
   assert.equal((await readReviewUsage(['gate'], { runGate: async () => ({ code: 0, stdout: JSON.stringify({ five_hour: { utilization: 'x' }, seven_day: { utilization: 3 } }) }) })).known, false);
   assert.equal((await readReviewUsage(['gate'], { runGate: async () => { throw Object.assign(new Error('t'), { code: 'ETIMEDOUT' }); } })).reason, 'gate-timeout');
@@ -499,7 +508,9 @@ test('a manual run needs room in the usage gate or --force', async () => {
   const root = vault();
   const blocked = await reviewRunCommand(root, options({ invoke: recordingInvoke([]) }));
   assert.equal(blocked.exitCode, 3);
-  assert.match(blocked.lines[0], /^REVIEW: NOT STARTED usage unknown \(no-gate\) \(set review\.gateCommand/u);
+  assert.match(blocked.lines[0], /^REVIEW: NOT STARTED usage unknown \(built-in-no-credentials\) \(see: brain-claude\.mjs usage; or set review\.gateCommand/u);
+  const builtInBusy = await reviewRunCommand(root, options({ invoke: recordingInvoke([]), readPlanUsage: async () => ({ known: true, fiveHour: 75, weekly: 10, weeklyResetsAt: '2026-12-18T04:59:00.000Z' }) }));
+  assert.match(builtInBusy.lines[0], /5-hour usage 75% is at or above the 70% limit; run again with --force/u);
   const busy = await reviewRunCommand(root, options({ invoke: recordingInvoke([]), gateCommand: ['gate'], runGate: usageGate(80, 10) }));
   assert.match(busy.lines[0], /5-hour usage 80% is at or above the 70% limit; run again with --force/u);
   const weekly = await reviewRunCommand(root, options({ invoke: recordingInvoke([]), gateCommand: ['gate'], runGate: usageGate(10, 86) }));
@@ -553,7 +564,7 @@ test('an interrupted run is reported once at session start and resumed by the ne
 test('the scheduled check runs only when enabled, due, inside the window, and with room; otherwise it waits or postpones', async () => {
   const root = vault();
   const at = (iso) => () => new Date(iso);
-  const run = (extra) => reviewCheckCommand(root, { runtime, sessionsFolder: sessions, invoke: recordingInvoke([]), concurrency: 2, ...extra });
+  const run = (extra) => reviewCheckCommand(root, { runtime, sessionsFolder: sessions, invoke: recordingInvoke([]), concurrency: 2, readPlanUsage: noPlanUsage, ...extra });
   assert.match((await run({ clock: at('2026-12-17T10:00:00Z'), runGate: usageGate(10, 10) })).lines[0], /^REVIEW CHECK: DISABLED/u);
   updateConfig(root, (config) => { config.review = { enabled: true, gateCommand: ['gate'], checkpointBeforeApply: false }; });
   // Outside the window (the reset is two days away): waits and remembers the reset time.
@@ -613,11 +624,12 @@ test('the CLI runs a dry review through the Claude test double with isolated too
   const log = path.join(scratch, `log-${counter}.jsonl`);
   writeFileSync(queue, JSON.stringify(Array.from({ length: 5 }, () => ({ proposals: [] }))));
   writeFileSync(log, '');
-  const env = cleanEnv({ FIRSTBRAIN_TEST_CLAUDE_EXE: mockClaude, MOCK_CLAUDE_QUEUE: queue, MOCK_CLAUDE_LOG: log });
+  // A missing test usage file stands in for the endpoint, so the built-in reader never reaches the network.
+  const env = cleanEnv({ FIRSTBRAIN_TEST_CLAUDE_EXE: mockClaude, MOCK_CLAUDE_QUEUE: queue, MOCK_CLAUDE_LOG: log, FIRSTBRAIN_TEST_USAGE_FILE: path.join(scratch, 'no-usage.json') });
   const result = spawnSync(process.execPath, [brainClaude(root), 'review', 'run', '--dry-run', '--force', '--concurrency', '1', '--vault', root], { encoding: 'utf8', env, cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /^REVIEW DRY RUN: run=\S+ proposals=0 invalid=0 refuted=0 kept=0 would-apply=0 skipped=0 calls=5 /u);
-  assert.match(result.stderr, /review: warning: usage unknown \(no-gate\); starting anyway \(--force\)/u);
+  assert.match(result.stderr, /review: warning: usage unknown \(built-in-network\); starting anyway \(--force\)/u);
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   assert.equal(calls.length, 5);
   for (const call of calls) {
@@ -632,7 +644,7 @@ test('the CLI runs a dry review through the Claude test double with isolated too
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /--gate needs a JSON array/u);
   const statusRun = spawnSync(process.execPath, [brainClaude(root), 'review', 'status', '--vault', root], { encoding: 'utf8', env, cwd: root });
-  assert.match(statusRun.stdout, /^REVIEW STATUS: scheduled=off every 28 days/u);
+  assert.match(statusRun.stdout, /^REVIEW STATUS: scheduled=off every 28 days, window 24 h before the weekly reset, gate=built-in,/u);
   const schedule = spawnSync(process.execPath, [brainClaude(root), 'review', 'register-schedule', '--dry-run', '--vault', root], { encoding: 'utf8', env, cwd: root });
   assert.equal(schedule.status, 0);
   assert.match(schedule.stdout, process.platform === 'win32' ? /SCHEDULE: DRY RUN task=\\FirstBrain\\FirstBrain review [a-f0-9]{8} hourly/u : /SCHEDULE: NOT INSTALLED/u);

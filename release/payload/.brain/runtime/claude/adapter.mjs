@@ -1445,12 +1445,26 @@ async function writeReviewNotice(root, dirs, kind, text, clock) {
 
 // --- Usage gate ---
 
-// Runs the configured gate command (an argument array; no shell) and reads the plan usage it prints:
-// the last JSON object on stdout with `five_hour` and `seven_day`, each { utilization, resets_at }, the
-// shape of the account usage endpoint. A window with utilization and resets_at both null has not started
-// (0%). Anything missing, unreadable, or a non-zero exit is unknown and never counts as room.
+// Reads the plan usage for the review. Without a configured gate command (review.gateCommand or
+// --gate) it uses the built-in reader (usage.mjs: the account usage endpoint with Claude Code's own
+// login; options.readPlanUsage replaces it in tests). Otherwise it runs the command (an argument array;
+// no shell) and reads the plan usage it prints: the last JSON object on stdout with `five_hour` and
+// `seven_day`, each { utilization, resets_at }, the shape of the account usage endpoint. A window with
+// utilization and resets_at both null has not started (0%). Anything missing, unreadable, or a non-zero
+// exit is unknown and never counts as room.
 export async function readReviewUsage(command, options = {}) {
-  if (!Array.isArray(command) || command.length === 0) return { known: false, reason: 'no-gate' };
+  const { interpretUsage, readPlanUsage } = await import('./usage.mjs');
+  if (!Array.isArray(command) || command.length === 0) {
+    let usage;
+    try {
+      usage = await (options.readPlanUsage ?? readPlanUsage)();
+    } catch {
+      usage = { known: false, reason: 'failed' };
+    }
+    if (!usage?.known) return { known: false, reason: `built-in-${usage?.reason ?? 'failed'}`, source: 'built-in' };
+    const { fiveHour, weekly, weeklyResetsAt, fiveHourResetsAt } = usage;
+    return { known: true, fiveHour, weekly, weeklyResetsAt, fiveHourResetsAt, source: 'built-in' };
+  }
   let result;
   try {
     result = await (options.runGate ?? runProcess)({ file: command[0], args: command.slice(1) }, {
@@ -1467,18 +1481,8 @@ export async function readReviewUsage(command, options = {}) {
   } catch {
     return { known: false, reason: 'gate-output' };
   }
-  const window = (key) => {
-    const item = value?.[key];
-    if (!item || typeof item !== 'object') return undefined;
-    if (item.utilization === null && item.resets_at === null) return { percent: 0, resetsAt: undefined };
-    if (typeof item.utilization !== 'number' || !Number.isFinite(item.utilization)) return undefined;
-    const resetsAt = typeof item.resets_at === 'string' && Number.isFinite(Date.parse(item.resets_at)) ? new Date(item.resets_at).toISOString() : undefined;
-    return { percent: item.utilization, resetsAt };
-  };
-  const fiveHour = window('five_hour');
-  const weekly = window('seven_day');
-  if (!fiveHour || !weekly) return { known: false, reason: 'gate-output' };
-  return { known: true, fiveHour: fiveHour.percent, weekly: weekly.percent, weeklyResetsAt: weekly.resetsAt, fiveHourResetsAt: fiveHour.resetsAt };
+  const usage = interpretUsage(value);
+  return usage.known ? usage : { known: false, reason: 'gate-output' };
 }
 
 function reviewEstimate(state, settings) {
@@ -3151,10 +3155,10 @@ export async function reviewRunCommand(root, options = {}) {
     const estimate = reviewEstimate(state, settings);
     let usageBefore = options.usage;
     if (!usageBefore && !options.skipGate) {
-      usageBefore = await readReviewUsage(gateCommand, { runGate: options.runGate });
+      usageBefore = await readReviewUsage(gateCommand, { runGate: options.runGate, readPlanUsage: options.readPlanUsage });
       const block = usageBlock(usageBefore, settings, estimate);
       if (block && !options.force) {
-        const advice = usageBefore.reason === 'no-gate' ? ' (set review.gateCommand in .brain/config.json)' : '';
+        const advice = usageBefore.source === 'built-in' && !usageBefore.known ? ' (see: brain-claude.mjs usage; or set review.gateCommand in .brain/config.json)' : '';
         return { lines: [`REVIEW: NOT STARTED ${block.text}${advice}; run again with --force to start anyway.`], exitCode: 3 };
       }
       if (block) log(`warning: ${block.text}; starting anyway (--force)`);
@@ -3351,8 +3355,8 @@ function stepOutcome(run, plan, id) {
 }
 
 async function finishUsage(run, gateCommand, options, settings, dirs, root) {
-  if (options.skipGate || !gateCommand) return;
-  const after = await readReviewUsage(gateCommand, { runGate: options.runGate });
+  if (options.skipGate) return;
+  const after = await readReviewUsage(gateCommand, { runGate: options.runGate, readPlanUsage: options.readPlanUsage });
   run.usageGate = { ...(run.usageGate ?? {}), after };
   const before = run.usageGate.before;
   if (!after.known || !before?.known || before.weeklyResetsAt !== after.weeklyResetsAt || run.usage.calls === 0) return;
@@ -3444,7 +3448,7 @@ export async function reviewCheckCommand(root, options = {}) {
     await record('window-closed');
     return { lines: [`REVIEW CHECK: WAITING the run window opens at ${reviewLocalTime(new Date(knownReset - settings.windowHours * hour))}`], exitCode: 0 };
   }
-  const usage = options.usage ?? await readReviewUsage(settings.gateCommand, { runGate: options.runGate });
+  const usage = options.usage ?? await readReviewUsage(settings.gateCommand, { runGate: options.runGate, readPlanUsage: options.readPlanUsage });
   if (!usage.known || !usage.weeklyResetsAt) {
     await record(`usage-unknown:${usage.reason ?? 'no-reset-time'}`);
     return { lines: [`REVIEW CHECK: WAITING usage unknown (${usage.reason ?? 'no reset time'}); no run starts without a usage reading`], exitCode: 0 };
@@ -3489,7 +3493,7 @@ export async function reviewStatusCommand(root, options = {}) {
   const alive = current && processAlive(current.owner?.pid);
   return {
     lines: [
-      `REVIEW STATUS: scheduled=${settings.enabled ? 'on' : 'off'} every ${settings.intervalDays} days, window ${settings.windowHours} h before the weekly reset, gate=${settings.gateCommand ? 'configured' : 'none'}, models ${settings.proposeModel}/${settings.verifyModel} effort ${settings.effort}`,
+      `REVIEW STATUS: scheduled=${settings.enabled ? 'on' : 'off'} every ${settings.intervalDays} days, window ${settings.windowHours} h before the weekly reset, gate=${settings.gateCommand ? 'configured' : 'built-in'}, models ${settings.proposeModel}/${settings.verifyModel} effort ${settings.effort}`,
       `  last applied: ${state.lastApplied ? `${state.lastApplied.runId} at ${state.lastApplied.at} (report ${state.lastApplied.report})` : 'never'}`,
       `  last dry run: ${state.lastDryRun ? `${state.lastDryRun.runId} at ${state.lastDryRun.at} (report ${state.lastDryRun.report})` : 'never'}`,
       `  current: ${current ? `${current.runId} ${current.status}${REVIEW_ACTIVE.has(current.status) ? (alive ? ' (running)' : ' (interrupted; resumes on the next run or check)') : ''}` : 'none'}`,

@@ -117,6 +117,13 @@ export function archiveFormat(file) {
   }
 }
 
+/** A tar that reads zip archives: Windows' own bsdtar (System32\tar.exe) when present, else `tar` on PATH. */
+function zipCapableTar() {
+  if (process.platform !== 'win32') return 'tar';
+  const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  return fs.existsSync(systemTar) ? systemTar : 'tar';
+}
+
 /** Unpacks `file` into the new directory `destination` (relative names only, so no tar reads a drive letter as a host). */
 function extractArchive(file, destination) {
   fs.mkdirSync(destination, { recursive: true });
@@ -128,7 +135,9 @@ function extractArchive(file, destination) {
   if (format === 'tar') result = run('tar', ['-xf', name], { cwd: destination });
   else if (format === 'zip') {
     result = run('unzip', ['-q', name], { cwd: destination });
-    if (result.status !== 0) result = run('tar', ['-xf', name], { cwd: destination }); // bsdtar (Windows, macOS) reads zip
+    // bsdtar reads zip. On Windows a bare `tar` can resolve to Git Bash's GNU tar, which cannot,
+    // so the system bsdtar is named explicitly there.
+    if (result.status !== 0) result = run(zipCapableTar(), ['-xf', name], { cwd: destination });
   } else throw new Error(`${name} is neither a zip nor a tar archive.`);
   fs.rmSync(local);
   if (result.status !== 0) throw new Error(`Unpacking ${name} failed: ${result.output}`);

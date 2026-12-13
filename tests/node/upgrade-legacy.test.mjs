@@ -21,9 +21,10 @@ import {
   buildRelease,
   commitAll,
   copyFixture,
-  copySource,
+  copyLegacySource,
   createPredecessorBase,
   createUpdaterContext,
+  LEGACY_ARCHIVES,
   disposeUpdaterContext,
   editMigration,
   fileSha,
@@ -51,12 +52,12 @@ const REMOVED = RELEASE_REMOVED;
 const PENDING = '.brain/runtime/state/package-update-pending.json';
 let context;
 let base;
-const NO_ARCHIVE = archiveSkip(PREDECESSOR_VERSION);
-const NO_OLDER_ARCHIVE = archiveSkip(PREDECESSOR_VERSION, '0.4.1');
+const NO_ARCHIVE = archiveSkip(...LEGACY_ARCHIVES);
+const NO_OLDER_ARCHIVE = archiveSkip(...LEGACY_ARCHIVES, '0.4.1');
 
 before(() => {
   if (NO_ARCHIVE) return;
-  context = createUpdaterContext('firstbrain-upgrade-legacy-');
+  context = createUpdaterContext('firstbrain-upgrade-legacy-', { legacy: true });
   base = createPredecessorBase(context);
 });
 
@@ -236,7 +237,8 @@ test(`Reviewed ${PREDECESSOR_VERSION}-to-${TARGET_VERSION} upgrade preserves cus
   assert.equal(git(target, ['ls-files', '--stage', '--', 'workspace/Independent']), '', 'Root Git indexed independent workspace files.');
   assert.equal(git(target, ['ls-files', '--stage']).split(/\r?\n/u).filter((line) => /^160000\s/u.test(line)).length, 0, 'Root Git indexed a gitlink.');
   assert.equal(git(target, ['status', '--porcelain']), '', 'Upgrade fixture is not clean after Finalize.');
-  writePluginHealth(target);
+  // The healthy record the 1.0.0 plugin would write (the doctor of the upgraded vault is the 1.0.0 one).
+  writePluginHealth(target, { version: TARGET_VERSION });
   const kilo = doctor(target, 'Kilo');
   assert.equal(kilo.exitCode, 0, `Migrated Doctor failed in Kilo mode: ${kilo.output}`);
   assert.match(kilo.stdout, /VERDICT: HEALTHY/u);
@@ -301,7 +303,7 @@ test('the rename edge accepts only the reviewed predecessor identity, with the i
     ['no-identity', (spec) => { delete spec.identity; }, `The ${PREDECESSOR_VERSION} to ${TARGET_VERSION} migration must declare the predecessor identity block.`],
     ['identity-step-not-last', (spec) => { spec.dataSteps = [spec.dataSteps[2], spec.dataSteps[0], spec.dataSteps[1]]; }, 'Migration data step 2026-12-10-firstbrain-identity must be declared once, last, and only on an edge with a predecessor identity block.'],
   ]) {
-    const source = copySource(path.join(context.scratch, `identity-${name}-source`));
+    const source = copyLegacySource(path.join(context.scratch, `identity-${name}-source`));
     editMigration(source, mutate);
     const updater = path.join(buildRelease(path.join(context.scratch, `identity-${name}-built`), source), 'scripts', 'update.mjs');
     const target = copyFixture(context, base, `identity-${name}`);

@@ -6,8 +6,10 @@
 // source, built and installed with its own installer, upgraded by a synthetic next release built from
 // a temporary source copy (no release archive needed). The legacy-specific tests (upgrade-*.test.mjs)
 // replay the immutable releases/0.4.2 archive (tests/node/helpers/archived-install.mjs) and run the
-// real 0.4.2 -> 1.0.0 identity upgrade; they skip when releases/ is absent. Every vault lives under the
-// OS temp directory; nothing here touches the live vault.
+// real 0.4.2 -> 1.0.0 identity upgrade with the updater of the published 1.0.0 release
+// (releases/1.0.0), which owns that edge: since 1.1.0 this source's updater runs only the edge to its
+// own version. They skip when either archive is absent. Every vault lives under the OS temp
+// directory; nothing here touches the live vault.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,8 +38,11 @@ import {
   writeKiloMock,
 } from './vault-fixture.mjs';
 
-export const TARGET_VERSION = PACKAGE_VERSION;
+// The legacy edge: the archived 0.4.2 predecessor and the archived 1.0.0 release that upgrades it.
+export const TARGET_VERSION = '1.0.0';
 export const PREDECESSOR_VERSION = '0.4.2';
+/** The release archives every legacy test needs (pass them to archiveSkip). */
+export const LEGACY_ARCHIVES = Object.freeze([PREDECESSOR_VERSION, TARGET_VERSION]);
 export const RELEASE_FILES = ['README.md', 'brain.md', 'SETUP.md', 'LICENSE'];
 export const RELEASE_DIRECTORIES = ['docs', 'migrations', 'data-steps', 'scripts', 'release', 'src'];
 export const FIXTURE_EVENT = 'kilo:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
@@ -64,6 +69,20 @@ export function buildRelease(output, source = SOURCE_ROOT) {
   });
   assert.equal(result.status, 0, `Release build failed: ${result.stdout}${result.stderr}`);
   return path.join(output, `firstbrain-${sourceVersion(source)}`);
+}
+
+/**
+ * A source tree of the archived 1.0.0 release at `target`, for builds of an edited legacy edge: the
+ * built release without its manifest, its plugin moved from the reserved payload slot to
+ * src/firstbrain.mjs (where build-release reads it). Built with its own build-release.mjs it gives
+ * back the archived bytes.
+ */
+export function copyLegacySource(target) {
+  copyTree(archivedRelease(TARGET_VERSION), target);
+  fs.rmSync(path.join(target, 'release', 'manifest.json'));
+  fs.mkdirSync(path.join(target, 'src'), { recursive: true });
+  fs.renameSync(path.join(target, 'release', 'payload', '.kilo', 'plugin', 'firstbrain.mjs'), path.join(target, 'src', 'firstbrain.mjs'));
+  return target;
 }
 
 /** A copy of this source shaped for build-release (no Git, no releases/). */
@@ -148,10 +167,11 @@ export function addValidatedDailyBaseline(root, { family = 'kilo-brain' } = {}) 
 }
 
 /**
- * One test file's scratch area: a built release (or none with `build: false`), isolated external
- * roots, CLI doubles, and a counter for target directories.
+ * One test file's scratch area: a release (none with `build: false`; with `legacy: true` a copy of
+ * the archived 1.0.0 release, the updater of the legacy edge; otherwise a build of this source),
+ * isolated external roots, CLI doubles, and a counter for target directories.
  */
-export function createUpdaterContext(prefix, { build = true } = {}) {
+export function createUpdaterContext(prefix, { build = true, legacy = false } = {}) {
   const scratch = tempDirectory(prefix);
   const context = {
     scratch,
@@ -171,7 +191,12 @@ export function createUpdaterContext(prefix, { build = true } = {}) {
   for (const name of Object.keys(context.env)) {
     if (/^FIRSTBRAIN_TEST_(FAIL|TERMINATE)_/u.test(name) || name === 'FIRSTBRAIN_TEST_RUNTIME_LOCK_TIMEOUT' || /^KILO_BRAIN_/u.test(name)) delete context.env[name];
   }
-  if (build) {
+  if (legacy) {
+    // A copy, so nothing a run writes can reach the immutable archive.
+    context.release = path.join(scratch, 'built', `firstbrain-${TARGET_VERSION}`);
+    copyTree(archivedRelease(TARGET_VERSION), context.release);
+    context.updater = path.join(context.release, 'scripts', 'update.mjs');
+  } else if (build) {
     context.release = buildRelease(path.join(scratch, 'built'));
     context.updater = path.join(context.release, 'scripts', 'update.mjs');
   }

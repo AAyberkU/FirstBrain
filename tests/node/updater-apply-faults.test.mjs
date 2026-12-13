@@ -52,14 +52,14 @@ function faultCount(name, fixture) {
 
 test(`Every Apply mutation fault rolls back byte-identically and retains ${CURRENT_VERSION}`, () => {
   const counts = new Map(fixtures.map(([name, fixture]) => [name, faultCount(name, fixture)]));
-  // The official predecessor: pending marker, 47 replacements, 2 additions, 2 removals, 3 data-step
+  // The official predecessor: pending marker, 51 replacements, 2 additions, 2 removals, 3 data-step
   // files (one created), and the configuration.
   assert.equal(counts.get('official'), nextMutationCount());
-  assert.equal(counts.get('official'), 56);
+  assert.equal(counts.get('official'), 60);
   // The overlaid predecessor: its overlay-added path is replaced from the overlay bytes, its
   // overlay-removed path needs no mutation, its data steps are already applied, and the ledger is
-  // retired: pending marker, 48 replacements, 1 addition, 1 removal, the ledger, the configuration.
-  assert.equal(counts.get('overlaid'), 53);
+  // retired: pending marker, 52 replacements, 1 addition, 1 removal, the ledger, the configuration.
+  assert.equal(counts.get('overlaid'), 57);
   const slice = testSlice();
   let ran = 0;
   let index = 0;

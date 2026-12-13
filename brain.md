@@ -2,7 +2,7 @@
 
 You are the coding agent asked to install FirstBrain (Claude Code, the primary harness, or Kilo, an
 experimental adapter). Treat this file as the complete one-prompt entrypoint for installing
-FirstBrain 1.0.0 (Windows, macOS, or Linux with Node.js 20.11 or later). The installation enables
+FirstBrain 1.1.0 (Windows, macOS, or Linux with Node.js 20.11 or later). The installation enables
 Claude Code by default; Kilo is enabled only when the user asks for it (see "Harnesses").
 
 ## Non-negotiable boundaries
@@ -15,7 +15,7 @@ Claude Code by default; Kilo is enabled only when the user asks for it (see "Har
 3. Never install from the source tree. A valid built release has `release/manifest.json`, includes
    `release/payload/.kilo/plugin/firstbrain.mjs` plus its Kilo 7.8.1 `.js` entry (always shipped,
    loaded only when Kilo is enabled), and passes all manifest hashes.
-4. Do not overwrite an existing file. An exact, healthy 1.0.0 installation is an idempotent no-op;
+4. Do not overwrite an existing file. An exact, healthy 1.1.0 installation is an idempotent no-op;
    any other non-empty target is a hard stop for fresh installation.
 5. Do not create or copy `.firstbrain-version` during apply. The installer must create the local Git
    baseline and write the version marker as the final target filesystem write.
@@ -164,9 +164,21 @@ switching needs no migration. After installation the user may open the vault in 
 (section "Claude Code") for prerequisites, verification, recommended machine-local settings, and how
 to switch or disable a harness.
 
-## Existing 0.4.2 vaults
+## Existing vaults
 
-Do not run the fresh installer over an existing 0.4.2 vault. Stop Kilo and run the external 1.0.0
+Do not run the fresh installer over an existing vault. For a 1.0.0 vault, stop Kilo and run the
+external 1.1.0 release's `node <RELEASE>/scripts/update.mjs` with `--mode plan`, `apply`,
+`verify`, and `finalize` in that order. An active DEV overlay is absorbed; a pending or interrupted
+overlay must first be recovered with the Rollback of the Fast route that applied it. The direct
+migration replaces the 49 managed paths of 1.0.0, creates 4 (the plan usage reader, the token
+report, and the keep-warm module and skill), removes none, runs no data step, and changes the
+configuration only by promoting `brainVersion`. It turns no feature on: the user's choices stay as
+they are, and the first Claude Code session afterwards offers the features that are off once (see
+`migrations/1.0.0-to-1.1.0/MIGRATION.md`). Start a new Claude Code session (restart Kilo without
+`--pure` when it is enabled) and run installed doctor after the upgrade.
+
+A 0.4.2 vault upgrades to 1.0.0 first, with the 1.0.0 release's own updater, and then to 1.1.0. Do
+not run the fresh installer over it. Stop Kilo and run the external 1.0.0
 release's `node <RELEASE>/scripts/update.mjs` with `--mode plan`, `apply`, `verify`, and `finalize`
 in that order. An active DEV overlay is absorbed and does not need a rollback first; a pending or
 interrupted overlay must first be recovered with the Rollback of the Fast route that applied it.
@@ -181,6 +193,6 @@ the legacy marker family to `firstbrain`, and changes the configuration only by 
 adding `"language": "Turkish"` when absent, preserving the `harnesses`, `git.backup`, and `secrets`
 blocks and every model setting (see `migrations/0.4.2-to-1.0.0/MIGRATION.md`). Restart Kilo without `--pure`, start a new Claude Code
 session if Claude Code is used, and run installed doctor after the upgrade. Vaults older than 0.4.2
-have no direct edge to 1.0.0: upgrade them release by release with each earlier release's own
+have no direct edge to 1.0.0 or 1.1.0: upgrade them release by release with each earlier release's own
 updater (the updaters up to 0.4.2 are Windows PowerShell scripts); for anything else, stop rather
 than improvising a migration.

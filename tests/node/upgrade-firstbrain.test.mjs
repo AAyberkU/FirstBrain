@@ -33,6 +33,7 @@ import {
   applyLiveLikeOverlay,
   commitAll,
   createUpdaterContext,
+  LEGACY_ARCHIVES,
   disposeUpdaterContext,
   findJournals,
   git,
@@ -214,11 +215,11 @@ function countText(root, files, pattern) {
 // ---------------------------------------------------------------------------------------------
 
 // Every case starts from the live-shaped fixture, which replays releases/0.4.2.
-const NO_ARCHIVE = archiveSkip(PREDECESSOR_VERSION);
+const NO_ARCHIVE = archiveSkip(...LEGACY_ARCHIVES);
 
 before(() => {
   if (NO_ARCHIVE) return;
-  context = createUpdaterContext('firstbrain-upgrade-');
+  context = createUpdaterContext('firstbrain-upgrade-', { legacy: true });
   base = path.join(context.scratch, 'live-shaped-042');
   installArchivedRelease(archivedRelease(PREDECESSOR_VERSION), base);
   const pairs = LIVE_VAULT ? copyLiveMemory(base) : writeSyntheticMemory(base);

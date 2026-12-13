@@ -1,10 +1,10 @@
 # FirstBrain Setup Runbook
 
 This runbook covers release construction, fresh installation, verification, recovery, the default
-Fast update route, the 1.0.0 fresh-install and 0.4.2-to-1.0.0 updater behavior, and using the
-installed vault from Claude Code (the primary harness) or Kilo (an experimental adapter). It never
-installs into the package directory. Every script
-is a Node.js module: the package runs on Windows, macOS, and Linux.
+Fast update route, the 1.1.0 fresh-install and 1.0.0-to-1.1.0 updater behavior (and the
+0.4.2-to-1.0.0 upgrade of the 1.0.0 release), and using the installed vault from Claude Code (the
+primary harness) or Kilo (an experimental adapter). It never installs into the package directory.
+Every script is a Node.js module: the package runs on Windows, macOS, and Linux.
 
 ## 1. Prerequisites
 
@@ -49,7 +49,7 @@ Use `--plugin-path <reviewed-firstbrain.mjs>` only to build with a separately re
 implementation, and `--force` to replace an existing build. Never place the implementation directly
 into the reserved source payload slot.
 
-The result is `<releases-dir>/firstbrain-1.0.0`. The builder copies only release material, places the
+The result is `<releases-dir>/firstbrain-1.1.0`. The builder copies only release material, places the
 plugin at the reserved payload path, and hashes every release file into
 `release/manifest.json`, including the Claude Code control plane and adapter files. It refuses to
 build without the plugin.
@@ -154,8 +154,8 @@ vault with recovery data. Defaults:
 Tests may override these roots with `FIRSTBRAIN_TRANSACTION_ROOT` and
 `FIRSTBRAIN_BACKUP_ROOT`. The equivalent variables of the pre-1.0 identity are refused with a
 message naming their replacement instead of being honored. Releases up to 0.4.2 used a different
-folder under `<LocalAppData>`; 1.0.0 only reads it (to refuse an upgrade while it records unfinished
-work) and never writes there, and it can be deleted by hand once an upgraded vault is finalized and
+folder under `<LocalAppData>`; 1.0.0 and later only read it (to refuse an upgrade while it records
+unfinished work) and never write there, and it can be deleted by hand once an upgraded vault is finalized and
 verified.
 
 Handled Apply failures remove only paths recorded as created by that transaction. If the process
@@ -249,7 +249,7 @@ either one (or both) without any migration.
 
 ### Prerequisites
 
-- An installed or upgraded 1.0.0 vault with `harnesses.claudeCode.enabled` set to `true` (the
+- An installed or upgraded 1.1.0 vault with `harnesses.claudeCode.enabled` set to `true` (the
   default).
 - Claude Code CLI 2.1.277 or later, signed in. Internal summary and compile calls reuse that existing
   Claude Code login; no API key is requested or stored.
@@ -281,7 +281,7 @@ either one (or both) without any migration.
    `workspace/` repositories are covered by root-wide search (see the machine-local settings below).
 3. To run the self-check alone, use `node .brain/runtime/claude/brain-claude.mjs verify` from the
    vault root. It is read-only: it makes no model call and writes nothing. A healthy result is
-   `CLAUDE ADAPTER: READY version=1.0.0 claude=<version>`. `CLAUDE ADAPTER: DISABLED ...` means
+   `CLAUDE ADAPTER: READY version=1.1.0 claude=<version>`. `CLAUDE ADAPTER: DISABLED ...` means
    `harnesses.claudeCode.enabled` is `false`, and `CLAUDE ADAPTER: FAILED code=<CODE> stage=<stage>`
    (exit code 1) means a marker, configuration, managed-file hash, or Claude Code version check
    failed.
@@ -497,7 +497,7 @@ node <source>/scripts/local-update.mjs --mode rollback
 node <source>/scripts/local-update.mjs --mode rollback --all
 ```
 
-- **Plan** prints the installed version (for example `1.0.0 + DEV overlay 1a2b3c4d (layer 1, source
+- **Plan** prints the installed version (for example `1.1.0 + DEV overlay 1a2b3c4d (layer 1, source
   commit 0123abc)`), every added (`+`), changed (`~`), and removed (`-`) path with old and new
   SHA-256, each data step with the files it would change, the resulting layer and revision, the test
   gate status, and the harness reloads needed. An unchanged source is a no-op.
@@ -570,9 +570,33 @@ node <temp>/firstbrain-build/firstbrain-X.Y.Z/scripts/update.mjs --mode verify
 node <temp>/firstbrain-build/firstbrain-X.Y.Z/scripts/update.mjs --mode finalize
 ```
 
-Version 1.0.0 verifies an exact healthy 1.0.0 install idempotently (an intact Fast overlay included)
-and supports only the direct 0.4.2-to-1.0.0 edge. Stop Kilo before Apply and keep it stopped through
-Finalize. The migration is specified in `migrations/0.4.2-to-1.0.0/MIGRATION.md`; in summary:
+Version 1.1.0 verifies an exact healthy 1.1.0 install idempotently (an intact Fast overlay included)
+and supports only the direct 1.0.0-to-1.1.0 edge. Stop Kilo before Apply and keep it stopped through
+Finalize. The migration is specified in `migrations/1.0.0-to-1.1.0/MIGRATION.md`; in summary:
+
+- An active DEV overlay of 1.0.0 is absorbed as described below (it may record no data step, because
+  this edge declares none); a pending or interrupted overlay transaction blocks every mode until the
+  Fast route that applied it recovers it with Rollback.
+- Apply replaces the 49 managed paths of 1.0.0 and creates the 4 new ones (the plan usage reader
+  `.brain/runtime/claude/usage.mjs`, the token report `.brain/runtime/claude/token-report.mjs`, the
+  keep-warm module `.brain/runtime/claude/keepwarm.mjs`, and the skill
+  `.claude/skills/brain-keepwarm/SKILL.md`); nothing is removed and no data step runs.
+- `.brain/config.json` changes only `brainVersion`; every other property, including the optional
+  `language`, `git.backup`, `secrets`, `maintenance`, `search`, `review`, and `keepWarm` blocks,
+  keeps its value and position. The upgrade turns no feature on and registers no schedule: the first
+  Claude Code session start afterwards lists the features that new installations turn on but that are
+  off in this vault, once, and the agent enables only the ones you accept.
+- Finalize writes the 1.1.0 installed manifest, creates a path-limited local upgrade commit, and
+  writes `.firstbrain-version` last. Start a new Claude Code session (restart Kilo when it is
+  enabled) and run doctor afterward.
+
+#### Upgrading a 0.4.2 vault (the 1.0.0 release)
+
+A 0.4.2 vault upgrades to 1.0.0 first, with the updater of the 1.0.0 release (the 1.1.0 updater
+refuses it), and then to 1.1.0. The 1.0.0 updater verifies an exact healthy 1.0.0 install
+idempotently and supports only the direct 0.4.2-to-1.0.0 edge. Stop Kilo before Apply and keep it
+stopped through Finalize. That migration is specified in `migrations/0.4.2-to-1.0.0/MIGRATION.md`;
+in summary:
 
 - An active DEV overlay is **absorbed**, not refused: its ledger must be intact and bound to the
   installed 0.4.2 manifest, every data step it recorded must be declared by the migration (both

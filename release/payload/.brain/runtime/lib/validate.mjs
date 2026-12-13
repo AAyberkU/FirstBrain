@@ -724,7 +724,7 @@ export function assertAcceptedConfig(config) {
     && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
   const required = [
     [config.schemaVersion === 1, 'schemaVersion must be 1'],
-    [config.brainVersion === '1.0.0', 'brainVersion must be 1.0.0'],
+    [config.brainVersion === '1.1.0', 'brainVersion must be 1.1.0'],
     [config.scope?.work === true && config.scope?.personal === true, 'work and personal scope must both be enabled'],
     [config.models?.useExistingKiloAuthentication === true, 'existing Kilo authentication must be used'],
     [config.models?.separateApiKeyAllowed === false, 'separate API keys must be disabled'],

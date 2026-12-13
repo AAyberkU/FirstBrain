@@ -131,12 +131,12 @@ test(`Full ${NEXT_VERSION} absorbs the ${CURRENT_VERSION} overlay; a failed Appl
   const warned = update(context, absorbVault, 'plan', { FIRSTBRAIN_TEST_KILO_EXE: newerKilo });
   assert.equal(warned.exitCode, 0, warned.output);
   assert.match(warned.stdout, /WARNING: installed Kilo 7\.8\.8 differs from the tested 7\.8\.1/u);
-  // Mutations: 1 pending marker, 47 replacements, the overlay-added path (replaced from its overlay
+  // Mutations: 1 pending marker, 51 replacements, the overlay-added path (replaced from its overlay
   // bytes) and the other addition, the one removal the overlay did not make, the ledger retirement,
-  // and the configuration (53). A fault after the last one rolls every one of them back.
-  const failed = update(context, absorbVault, 'apply', { FIRSTBRAIN_TEST_FAIL_UPDATE_AFTER_MUTATION: '53' });
+  // and the configuration (57). A fault after the last one rolls every one of them back.
+  const failed = update(context, absorbVault, 'apply', { FIRSTBRAIN_TEST_FAIL_UPDATE_AFTER_MUTATION: '57' });
   assert.notEqual(failed.exitCode, 0);
-  assert.equal(failed.stderr, 'Injected update failure after mutation 53.\n');
+  assert.equal(failed.stderr, 'Injected update failure after mutation 57.\n');
   assert.equal(sameSnapshot(before, snapshot(absorbVault, watched)), '', 'Full rollback did not restore the exact overlaid state.');
   for (const removed of NEXT_REMOVED.filter((item) => !OVERLAY_REMOVED.includes(item))) assert.ok(pathExists(absorbVault, removed), `Rollback did not recreate ${removed}.`);
   assert.ok(!pathExists(absorbVault, NEXT_ADDED[1]), 'Rollback left a created path.');

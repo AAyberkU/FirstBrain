@@ -103,34 +103,36 @@ skipped backup or a failed registration is a warning, never an installation fail
 change these settings; a vault upgraded from a release before 1.1.0 gets a one-time offer instead (see
 "Claude Code automatic flow").
 
-The updater uses a narrow migration transaction. Its direct edge for 1.0.0 is 0.4.2 to 1.0.0, which
-also moves the vault from the pre-1.0 identity to the `firstbrain` identity. It replaces the 36 kept
-0.4.2 managed paths, creates the 13 new ones (including `.brain/runtime/lib/identity.mjs` and
-`.kilo/plugin/firstbrain.{mjs,js}`), removes 6 paths of 0.4.2 (the four PowerShell doctor and
-checkpoint files and the two Kilo plugin files under their pre-1.0 names; `removeManagedPaths`,
-backed up, recreated by rollback, and committed as deletions by Finalize), runs the two reviewed data
-steps where they still change something and then the identity data step
-`2026-12-10-firstbrain-identity` (generated marker lines of the legacy family and the processed-daily
-ledger `$schema` become `firstbrain`, at equal length), promotes `brainVersion` and adds
-`"language": "Turkish"` when absent (preserving the `harnesses`, `git.backup`, and `secrets` blocks
-and every model value), absorbs an active DEV overlay, and at Finalize replaces the legacy root
-version marker with `.firstbrain-version`. The edge's `identity` block names the only accepted
+The updater uses a narrow migration transaction. Its direct edge for 1.1.0 is 1.0.0 to 1.1.0: it
+replaces the 49 managed paths of 1.0.0, creates 4 (the plan usage reader, the token report, and the
+keep-warm module and skill), removes none, runs no data step, and changes the configuration only by
+promoting `brainVersion` (`migrations/1.0.0-to-1.1.0/MIGRATION.md`). The edge of the 1.0.0 release
+was 0.4.2 to 1.0.0, which also moves the vault from the pre-1.0 identity to the `firstbrain`
+identity. It replaces the 36 kept 0.4.2 managed paths, creates the 13 new ones (including
+`.brain/runtime/lib/identity.mjs` and `.kilo/plugin/firstbrain.{mjs,js}`), removes 6 paths of 0.4.2
+(the four PowerShell doctor and checkpoint files and the two Kilo plugin files under their pre-1.0
+names; `removeManagedPaths`, backed up, recreated by rollback, and committed as deletions by
+Finalize), runs the two reviewed data steps where they still change something and then the identity
+data step `2026-12-10-firstbrain-identity` (generated marker lines of the legacy family and the
+processed-daily ledger `$schema` become `firstbrain`, at equal length), promotes `brainVersion` and
+adds `"language": "Turkish"` when absent (preserving the `harnesses`, `git.backup`, and `secrets`
+blocks and every model value), absorbs an active DEV overlay, and at Finalize replaces the legacy
+root version marker with `.firstbrain-version`. The edge's `identity` block names the only accepted
 predecessor identity (the legacy package id and marker file); everything on the 1.0.0 side accepts
-only `firstbrain`. Each
-release supports exactly one edge, found as the single reviewed registry edge whose `to` is the
-package version; there is no multi-hop run. The exact path set, predecessor hashes, and preserved
-state are defined by the migration specification (`migrations/README.md` and
-`migrations/0.4.2-to-1.0.0/MIGRATION.md`) rather than repeated here. The
-invariants shared by every migration edge are:
-the managed path set is fixed and ownership is never derived from arbitrary manifest paths;
-predecessor hashes are accepted from a self-consistent installed manifest only after every current
-file matches it; Apply journals destinations and verified byte-for-byte backups externally before
-mutation; the predecessor marker and installed manifest remain authoritative through Verify; Finalize
-writes the target installed manifest, stages only upgrade-owned paths and the target marker blob,
-commits locally, removes maintenance state, and promotes `.firstbrain-version` as the final semantic
-target write (an edge that renames the marker then deletes the legacy marker as an idempotent
-post-commit cleanup that recovery completes). Owner PID/start-time identity prevents recovery of a live transaction; an already-created
-upgrade commit is resumed without rewriting Git history. While an update is in progress,
+only `firstbrain`. Each release supports exactly one edge, found as the single reviewed registry
+edge whose `to` is the package version; there is no multi-hop run. The exact path set, predecessor
+hashes, and preserved state are defined by the migration specification (`migrations/README.md` and
+`migrations/0.4.2-to-1.0.0/MIGRATION.md`) rather than repeated here. The invariants shared by every
+migration edge are: the managed path set is fixed and ownership is never derived from arbitrary
+manifest paths; predecessor hashes are accepted from a self-consistent installed manifest only after
+every current file matches it; Apply journals destinations and verified byte-for-byte backups
+externally before mutation; the predecessor marker and installed manifest remain authoritative
+through Verify; Finalize writes the target installed manifest, stages only upgrade-owned paths and
+the target marker blob, commits locally, removes maintenance state, and promotes
+`.firstbrain-version` as the final semantic target write (an edge that renames the marker then
+deletes the legacy marker as an idempotent post-commit cleanup that recovery completes). Owner
+PID/start-time identity prevents recovery of a live transaction; an already-created upgrade commit
+is resumed without rewriting Git history. While an update is in progress,
 `.brain/runtime/state/package-update-pending.json` exists and the Claude Code adapter does nothing.
 
 ### Fast route (DEV overlay)
@@ -617,7 +619,7 @@ Recording the detail does not change the failure; doctor shows it on the health 
 `node .brain/runtime/claude/brain-claude.mjs verify` is the read-only doctor self-check. It makes no
 model call and writes nothing. It verifies markers, accepted configuration, the managed Claude file
 hashes, and the Claude Code CLI version, and prints exactly one line:
-`CLAUDE ADAPTER: READY version=1.0.0 claude=<version>`, `CLAUDE ADAPTER: DISABLED version=1.0.0`,
+`CLAUDE ADAPTER: READY version=1.1.0 claude=<version>`, `CLAUDE ADAPTER: DISABLED version=1.1.0`,
 or `CLAUDE ADAPTER: FAILED code=<CODE> stage=<stage>` (exit code 1). It requires Claude Code 2.1.277
 or later.
 

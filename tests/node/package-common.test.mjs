@@ -619,7 +619,7 @@ test('fresh apply, target states, payload verification, and finalize', async () 
   const payloadConfigBytes = fs.readFileSync(path.join(release, 'release', 'payload', '.brain', 'config.json'));
   const installedConfigBytes = fs.readFileSync(path.join(target, '.brain', 'config.json'));
   assert.deepEqual(installedConfigBytes, common.getPackageInstallConfigBytes(payloadConfigBytes, { language: 'English', harness: 'claude' }));
-  assert.equal(installedConfigBytes.toString('utf8'), payloadConfigBytes.toString('utf8').replace('"brainVersion": "1.0.0",\n', '"brainVersion": "1.0.0",\n  "language": "English",\n'));
+  assert.equal(installedConfigBytes.toString('utf8'), payloadConfigBytes.toString('utf8').replace(`"brainVersion": "${common.PACKAGE_VERSION}",\n`, `"brainVersion": "${common.PACKAGE_VERSION}",\n  "language": "English",\n`));
   for (const entry of installEntries) {
     if (entry.installPath === '.brain/config.json') continue;
     assert.equal(sha256File(path.join(target, ...entry.installPath.split('/'))), entry.sha256);

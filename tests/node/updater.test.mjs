@@ -166,7 +166,7 @@ test(`Reviewed ${CURRENT_VERSION}-to-${NEXT_VERSION} upgrade preserves custom mo
   const plan = update(context, target, 'plan');
   assert.equal(plan.exitCode, 0, `Upgrade Plan failed: ${plan.output}`);
   assert.match(plan.stdout, new RegExp(`^Reviewed edge: ${escape(CURRENT_VERSION)} -> ${escape(NEXT_VERSION)}$`, 'mu'));
-  assert.match(plan.stdout, /\nManaged replacements: 47\nManaged additions \(create-only, never overwritten\): 2\nManaged removals \(backed up, restored by rollback\): 2\n/u);
+  assert.match(plan.stdout, /\nManaged replacements: 51\nManaged additions \(create-only, never overwritten\): 2\nManaged removals \(backed up, restored by rollback\): 2\n/u);
   assert.match(plan.stdout, new RegExp(`\\nConfiguration: brainVersion -> ${escape(NEXT_VERSION)} only; `, 'u'));
   assert.doesNotMatch(plan.stdout, /Package identity:|Version marker:/u, 'A same-identity edge printed an identity or marker move.');
   assert.match(plan.stdout, /Migration data steps: 2 declared, 3 file\(s\) still to change \(already-applied steps are no-ops\)\.\n  \* 2026-10-25-recent-sessions: 1 file\(s\)\n      ~ memory\/recent-sessions\.md\n  \* 2099-01-01-next-release-fixture: 2 file\(s\)\n      ~ projects\/Alpha\.md\n      ~ projects\/_index\.md\n/u);

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ADAPTER_ID = 'firstbrain-claude';
-export const ADAPTER_VERSION = '1.0.0';
+export const ADAPTER_VERSION = '1.1.0';
 export const MINIMUM_CLAUDE_CODE_VERSION = '2.1.277';
 // Set to '1' on the adapter's own `claude -p` children so their hooks do nothing. The pre-1.0 name
 // KILO_BRAIN_INTERNAL is still honored (deprecated; external integrations such as status lines may

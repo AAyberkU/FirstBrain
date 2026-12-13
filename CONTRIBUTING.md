@@ -32,9 +32,9 @@ the public repository. The installer, updater, and lifecycle tests do not need t
 current source as the predecessor, install it with its own installer, and upgrade it to a synthetic
 next release built from a temporary copy of the source, so a public clone runs every fault loop.
 Only the tests of the one-time 0.4.2 -> 1.0.0 upgrade (`tests/node/upgrade-*.test.mjs` and three
-tests that replay or compare an archived release) need `releases/0.4.1` and `releases/0.4.2`; without them they
-skip, and the gate prints one note saying so. `FIRSTBRAIN_REQUIRE_RELEASE_ARCHIVES=1` turns a
-missing archive into a failure.
+tests that replay or compare an archived release) need `releases/0.4.1`, `releases/0.4.2`, and
+`releases/1.0.0` (whose updater runs that edge); without them they skip, and the gate prints one
+note saying so. `FIRSTBRAIN_REQUIRE_RELEASE_ARCHIVES=1` turns a missing archive into a failure.
 
 Upgrades from the releases published on GitHub are checked separately by
 `node tests/published-upgrade.mjs --published AAyberkU/FirstBrain` (needs the `gh` CLI), which the

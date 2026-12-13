@@ -64,8 +64,8 @@ export async function runCheckpoint(root, options, write = (line) => process.std
   common.assertBrainNoReparseAncestors(root);
 
   const versionPath = path.join(root, '.firstbrain-version');
-  if (!isFilePath(versionPath) || psEq(readRawTrimmed(versionPath), '1.0.0') === false) {
-    throw new Error('Checkpoint requires a finalized FirstBrain 1.0.0 vault in the current directory.');
+  if (!isFilePath(versionPath) || psEq(readRawTrimmed(versionPath), '1.1.0') === false) {
+    throw new Error('Checkpoint requires a finalized FirstBrain 1.1.0 vault in the current directory.');
   }
   git(['rev-parse', '--is-inside-work-tree']);
   const branch = git(['symbolic-ref', '-q', 'HEAD'], [0, 1]);

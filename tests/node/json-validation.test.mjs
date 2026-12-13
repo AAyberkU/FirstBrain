@@ -83,24 +83,17 @@ test('processed-daily seed identifies the strict exact-pair ledger contract', as
   });
 });
 
-test('1.0.0 version, registry, and the 0.4.2-to-1.0.0 migration JSON contracts agree', async () => {
+test('the frozen 0.4.2-to-1.0.0 migration JSON contract is intact and chains into the 1.0.0-to-1.1.0 edge', async () => {
   const readJson = async (...parts) => JSON.parse(await readFile(path.join(packageRoot, ...parts), 'utf8'));
   const migrationIndex = await readJson('migrations', 'index.json');
   const migration = await readJson('migrations', '0.4.2-to-1.0.0', 'migration.json');
   const dataSteps = await readJson('data-steps', 'index.json');
   const migrationSchema = await readJson('migrations', 'migration.schema.json');
-  const config = await readJson('release', 'payload', '.brain', 'config.json');
-  const schema = await readJson('release', 'payload', '.brain', 'runtime', 'schemas', 'config.schema.json');
-  const template = await readJson('release', 'manifest.template.json');
-  assert.equal(migrationIndex.targetVersion, '1.0.0');
-  // The pre-1.0 history is pruned: the only edge is the one this release runs.
-  assert.deepEqual(migrationIndex.migrations, [
-    {
-      from: '0.4.2', to: '1.0.0', spec: 'migrations/0.4.2-to-1.0.0/migration.json', reviewed: true,
-    },
-  ]);
-  const edgeFolders = (await readdir(path.join(packageRoot, 'migrations'), { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  assert.deepEqual(edgeFolders, ['0.4.2-to-1.0.0', 'template']);
+  const nextEdge = await readJson('migrations', '1.0.0-to-1.1.0', 'migration.json');
+  // The frozen 1.0.0 edge stays registered next to the edge this release runs.
+  assert.deepEqual(migrationIndex.migrations[0], {
+    from: '0.4.2', to: '1.0.0', spec: 'migrations/0.4.2-to-1.0.0/migration.json', reviewed: true,
+  });
   assert.equal(migration.$schema, '../migration.schema.json');
   assert.equal(migration.schemaVersion, 1);
   assert.equal(migration.package, 'firstbrain');
@@ -163,9 +156,10 @@ test('1.0.0 version, registry, and the 0.4.2-to-1.0.0 migration JSON contracts a
   // The counts the documentation states (README, SETUP, brain.md, docs, migrations/README.md).
   assert.deepEqual([migration.replaceManagedPaths.length, migration.addManagedPaths.length, migration.removeManagedPaths.length], [36, 13, 6]);
 
-  // replace + add == the target managed set this source ships (replace + remove == the predecessor's
-  // managed set is checked against the archive in the next test).
-  assert.deepEqual([...migration.replaceManagedPaths, ...migration.addManagedPaths].sort(), await managedSourcePaths());
+  // replace + add == the 1.0.0 managed set, which is exactly the predecessor set of the 1.0.0-to-1.1.0
+  // edge (replace + remove == the 0.4.2 managed set is checked against the archive in a later test).
+  assert.deepEqual([...migration.replaceManagedPaths, ...migration.addManagedPaths].sort(),
+    [...nextEdge.replaceManagedPaths, ...nextEdge.removeManagedPaths].sort());
   assert.equal(new Set([...migration.replaceManagedPaths, ...migration.removeManagedPaths, ...migration.addManagedPaths]).size,
     migration.replaceManagedPaths.length + migration.removeManagedPaths.length + migration.addManagedPaths.length);
 
@@ -215,11 +209,76 @@ test('1.0.0 version, registry, and the 0.4.2-to-1.0.0 migration JSON contracts a
     assert.deepEqual(Object.keys(variant.properties).sort(), [...variant.required].sort());
   }
   assert.deepEqual(migrationSchema.properties.processedDailyLedger.oneOf[1].required, Object.keys(migration.processedDailyLedger));
+});
+
+test('1.1.0 version, registry, and the 1.0.0-to-1.1.0 migration JSON contracts agree', async () => {
+  const readJson = async (...parts) => JSON.parse(await readFile(path.join(packageRoot, ...parts), 'utf8'));
+  const migrationIndex = await readJson('migrations', 'index.json');
+  const migration = await readJson('migrations', '1.0.0-to-1.1.0', 'migration.json');
+  const migrationSchema = await readJson('migrations', 'migration.schema.json');
+  const config = await readJson('release', 'payload', '.brain', 'config.json');
+  const schema = await readJson('release', 'payload', '.brain', 'runtime', 'schemas', 'config.schema.json');
+  const template = await readJson('release', 'manifest.template.json');
+  assert.equal(migrationIndex.targetVersion, '1.1.0');
+  assert.equal(migrationIndex.package, 'firstbrain');
+  // The frozen 1.0.0 edge and the one edge this release runs (the updater uses only the edge to its version).
+  assert.deepEqual(migrationIndex.migrations, [
+    { from: '0.4.2', to: '1.0.0', spec: 'migrations/0.4.2-to-1.0.0/migration.json', reviewed: true },
+    { from: '1.0.0', to: '1.1.0', spec: 'migrations/1.0.0-to-1.1.0/migration.json', reviewed: true },
+  ]);
+  const edgeFolders = (await readdir(path.join(packageRoot, 'migrations'), { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  assert.deepEqual(edgeFolders, ['0.4.2-to-1.0.0', '1.0.0-to-1.1.0', 'template']);
+  assert.equal(migration.$schema, '../migration.schema.json');
+  assert.equal(migration.schemaVersion, 1);
+  assert.equal(migration.package, 'firstbrain');
+  assert.equal(migration.from, '1.0.0');
+  assert.equal(migration.to, '1.1.0');
+  // A 1.x edge keeps the firstbrain identity and marker, and runs no data step.
+  assert.equal(Object.hasOwn(migration, 'identity'), false);
+  assert.equal(Object.hasOwn(migration, 'dataSteps'), false);
+  assert.deepEqual(migration.devOverlay, { activeOverlay: 'absorb', pendingOverlay: 'block', acceptedLedgerSchemas: [1, 2] });
+  // The managed files 1.1.0 ships that 1.0.0 did not: the plan usage reader, the token report, the
+  // keep-warm module, and the keep-warm skill. Nothing is removed.
+  assert.deepEqual([...migration.addManagedPaths].sort(), [
+    '.brain/runtime/claude/keepwarm.mjs', '.brain/runtime/claude/token-report.mjs', '.brain/runtime/claude/usage.mjs',
+    '.claude/skills/brain-keepwarm/SKILL.md',
+  ]);
+  assert.deepEqual(migration.removeManagedPaths, []);
+  assert.deepEqual([migration.replaceManagedPaths.length, migration.addManagedPaths.length, migration.removeManagedPaths.length], [49, 4, 0]);
+  assert.deepEqual([...migration.replaceManagedPaths].sort(), migration.replaceManagedPaths, 'replaceManagedPaths is sorted.');
+  // replace + add == the target managed set this source ships.
+  assert.deepEqual([...migration.replaceManagedPaths, ...migration.addManagedPaths].sort(), await managedSourcePaths());
+  assert.equal(new Set([...migration.replaceManagedPaths, ...migration.removeManagedPaths, ...migration.addManagedPaths]).size,
+    migration.replaceManagedPaths.length + migration.removeManagedPaths.length + migration.addManagedPaths.length);
+  assert.deepEqual(migration.processedDailyLedger, {
+    path: 'memory/processed-daily.json',
+    sourcePattern: 'memory/daily/*.md',
+    preserve: 'exact-existing-ledger',
+    requirePresent: true,
+  });
+  // Version-only: an upgrade turns no feature on (the one-time feature offer handles that).
+  assert.deepEqual(migration.mutableConfig, {
+    path: '.brain/config.json',
+    fromSchemaVersion: 1,
+    toSchemaVersion: 1,
+    onlyChangedProperty: 'brainVersion',
+    preserveOtherProperties: true,
+  });
+  const variants = migrationSchema.properties.mutableConfig.oneOf;
+  assert.deepEqual([...variants[0].required].sort(), Object.keys(migration.mutableConfig).sort());
+  for (const key of ['preservedPaths', 'rollback', 'gates']) {
+    assert.ok(Array.isArray(migration[key]) && migration[key].length > 0, key);
+  }
+  assert.ok(migration.preservedPaths.some((item) => ['harnesses', 'git.backup', 'secrets', 'maintenance', 'search', 'review', 'keepWarm'].every((name) => item.includes(name))));
+  assert.ok(migration.gates.some((item) => /Claude Code CLI .*warning/u.test(item)));
+  assert.ok(migration.gates.some((item) => /pending or interrupted DEV overlay/u.test(item)));
+  assert.deepEqual(Object.keys(migration).filter((key) => !Object.hasOwn(migrationSchema.properties, key)), []);
+  for (const key of migrationSchema.required) assert.ok(Object.hasOwn(migration, key), key);
 
   // The installer adds language and applies --harness; an upgraded vault keeps its own harnesses block
   // (the comparison with the 0.4.2 payload config is in the next test).
   assert.equal(Object.hasOwn(config, 'language'), false);
-  assert.equal(config.brainVersion, '1.0.0');
+  assert.equal(config.brainVersion, '1.1.0');
   assert.deepEqual(config.harnesses, {
     kilo: { enabled: false },
     claudeCode: {
@@ -228,19 +287,19 @@ test('1.0.0 version, registry, and the 0.4.2-to-1.0.0 migration JSON contracts a
   });
   assert.equal(config.models.summary, 'openai/gpt-6-luna');
   assert.equal(config.models.compile, 'openai/gpt-6-sol');
-  assert.equal(schema.properties.brainVersion.const, '1.0.0');
+  assert.equal(schema.properties.brainVersion.const, '1.1.0');
   assert.deepEqual(schema.properties.secrets.properties.mode.enum, ['block', 'vault']);
   assert.ok(schema.required.includes('harnesses'));
   assert.equal(schema.properties.language.type, 'string');
   assert.equal(schema.required.includes('language'), false);
-  assert.equal(template.version, '1.0.0');
+  assert.equal(template.version, '1.1.0');
   assert.equal(template.supportedKiloVersion, '7.8.1');
   assert.equal(template.minimumClaudeCodeVersion, '2.1.277');
-  assert.equal((await readFile(path.join(packageRoot, 'release', 'payload', '.brain', 'runtime', 'VERSION'), 'utf8')).trim(), '1.0.0');
-  assert.equal((await readFile(path.join(packageRoot, 'release', 'finalize', '.firstbrain-version'), 'utf8')).trim(), '1.0.0');
+  assert.equal((await readFile(path.join(packageRoot, 'release', 'payload', '.brain', 'runtime', 'VERSION'), 'utf8')).trim(), '1.1.0');
+  assert.equal((await readFile(path.join(packageRoot, 'release', 'finalize', '.firstbrain-version'), 'utf8')).trim(), '1.1.0');
 });
 
-test('the migration registry and the 1.0.0 payload config agree with the released 0.4.2 archive', { skip: archiveSkip('0.4.2') }, async () => {
+test('the migration registry and the current payload config agree with the released 0.4.2 archive', { skip: archiveSkip('0.4.2') }, async () => {
   const readJson = async (...parts) => JSON.parse(await readFile(path.join(packageRoot, ...parts), 'utf8'));
   const migration = await readJson('migrations', '0.4.2-to-1.0.0', 'migration.json');
   const config = await readJson('release', 'payload', '.brain', 'config.json');

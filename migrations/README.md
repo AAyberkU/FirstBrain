@@ -1,8 +1,10 @@
 # Migration Registry
 
-`index.json` is the only supported source-version routing table. Version 1.0.0 has one edge,
-`0.4.2` to `1.0.0`. The updater of a release uses exactly the one reviewed edge whose `to` is its
-version; there is no multi-hop run, so an older vault upgrades release by release. Edges of the
+`index.json` is the only supported source-version routing table. It lists two reviewed edges:
+`1.0.0` to `1.1.0`, the edge of version 1.1.0, and the frozen `0.4.2` to `1.0.0` edge of the 1.0.0
+release, kept unchanged for reference and for the tests that pin it. The updater of a release uses
+exactly the one reviewed edge whose `to` is its version; there is no multi-hop run, so an older vault
+upgrades release by release (a 0.4.2 vault with the 1.0.0 release's updater first). Edges of the
 releases before 0.4.2 belong to those releases and are not part of this source tree.
 
 Since 0.4.2 a versioned release is optional: the Fast route (`scripts/local-update.mjs`) delivers
@@ -74,6 +76,13 @@ default for an edge between 1.x releases), version-and-defaults (`addedWhenAbsen
 payload configuration and inserts it after `models`). Every variant preserves every other property
 value. Properties added to `.brain/config.json` by a declared data step are checked without the
 property against the predecessor contract and are kept when already present.
+
+The 1.1.0 edge is version-only: it promotes `brainVersion`, preserves every other property (the
+optional `language`, `git.backup`, `secrets`, `maintenance`, `search`, `review`, and `keepWarm`
+blocks included), and turns no feature on. It replaces the 49 managed paths of 1.0.0, creates 4
+(`.brain/runtime/claude/usage.mjs`, `token-report.mjs`, and `keepwarm.mjs`, and
+`.claude/skills/brain-keepwarm/SKILL.md`), removes none, and runs no data step;
+`migrations/1.0.0-to-1.1.0/MIGRATION.md` owns the details.
 
 The 1.0.0 edge promotes `brainVersion` and adds `"language": "Turkish"` when no `language` key exists
 (0.4.2 vaults were instructed to reply in Turkish); `MIGRATION.md` of the edge owns the exact rule.

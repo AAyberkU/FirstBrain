@@ -12,11 +12,15 @@ overlay is active on the predecessor installation.
 Between releases the source keeps declaring the installed official version (`release/finalize`,
 `release/manifest.template.json`, runtime `VERSION`, default configuration, and the version constants
 in the runtime and scripts). Bumping them is the first step of cutting a release; Fast refuses a
-source whose declared version differs from the installed one.
+source whose declared version differs from the installed one. `VERSION_SITES` in
+`tests/node/helpers/next-release.mjs` lists every version literal (plus `package.json`). Then add the
+reviewed edge `migrations/<from>-to-<to>/` (`migration.json` and `MIGRATION.md` from
+`migrations/template/`), register it in `migrations/index.json`, and add the user-facing notes of the
+release to `CHANGELOG.md`.
 
 ## Harnesses
 
-Release 1.0.0, like every release since 0.4.0, supports two side-by-side harnesses over the same vault,
+Release 1.1.0, like every release since 0.4.0, supports two side-by-side harnesses over the same vault,
 runtime, ledgers, and daily automatic-checkpoint gate. Claude Code is the primary harness; Kilo
 support is an experimental adapter.
 
@@ -59,7 +63,7 @@ The output directory must not already exist unless `--force` is explicitly suppl
 1. copies the release documentation, scripts, migrations, data steps, payload, and finalize input;
 2. inserts the selected plugin at the exact reserved path while retaining the Kilo 7.8.1 `.js`
    auto-load entry;
-3. verifies that the finalize input contains the package version (`1.0.0`);
+3. verifies that the finalize input contains the package version (`1.1.0`);
 4. calculates SHA-256 and byte size for every output file except the manifest;
 5. emits `release/manifest.json`, including each payload file's target-relative install path, its
    managed classification, `supportedKiloVersion`, and `minimumClaudeCodeVersion`;
@@ -82,20 +86,22 @@ clears inherited test doubles, fault injections, harness markers, and Git or Kil
 the suites run. Then run these from a new temporary empty target against the production build:
 
 ```sh
-node <temp>/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs --mode plan --harness both
-node <temp>/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs --mode apply --harness both
-node <temp>/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs --mode verify
-node <temp>/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs --mode finalize
+node <temp>/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs --mode plan --harness both --backup off --scheduled-doctor off --review off
+node <temp>/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs --mode apply --harness both --backup off --scheduled-doctor off --review off
+node <temp>/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs --mode verify
+node <temp>/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs --mode finalize
 # Restart Kilo in this temporary target without --pure, then:
 node .brain/managed/scripts/brain-doctor.mjs --mode verify --harness kilo
 # Start a Claude Code session in this temporary target, then:
 node .brain/managed/scripts/brain-doctor.mjs --mode verify --harness claude-code
 ```
 
-Release validation installs with `--harness both` so both adapters are checked. A default
+Release validation installs with `--harness both` so both adapters are checked, and with the
+backup, scheduled-doctor, and review features off, so a temporary target creates no GitHub
+repository and registers no operating-system schedule. A default
 installation (`--harness claude`) never needs Kilo; with Kilo enabled it needs a working Kilo CLI
 (another version than the tested 7.8.1 is only a warning). Installation only warns when Claude Code is absent or older than 2.1.277. Confirm that Git has no remote, `git status --porcelain` is empty, the baseline commit
-contains `.firstbrain-version`, and the marker is exactly `1.0.0`.
+contains `.firstbrain-version`, and the marker is exactly `1.1.0`.
 
 Doctor resolves `--harness auto` (the default) to Claude Code when `CLAUDECODE=1` and to Kilo
 otherwise, and prints the active and enabled harnesses and the installed version. Kilo checks run
@@ -132,8 +138,10 @@ with bsdtar, or `Compress-Archive` on Windows); a plain `tar -cf` writes a tar a
 file name says, and the workflow warns about it.
 
 The one-time 0.4.2-to-1.0.0 edge, which also moves a vault from the pre-1.0 identity to the
-`firstbrain` identity, is validated against the archived 0.4.2 release (kept outside the public
-repository; the tests skip without it). `tests/node/upgrade-legacy.test.mjs` and
+`firstbrain` identity, belongs to the 1.0.0 release: since 1.1.0 the source runs only its own edge,
+so the legacy tests upgrade the archived 0.4.2 release with the updater of the archived (published)
+1.0.0 release. Both archives are kept outside the public repository (`releases/0.4.2`,
+`releases/1.0.0`); the tests skip without them. `tests/node/upgrade-legacy.test.mjs` and
 `tests/node/upgrade-legacy-faults.test.mjs` replay the archive's manifest on temporary vaults, so
 they need no PowerShell. `tests/node/upgrade-firstbrain.test.mjs` runs the edge on a live-shaped
 0.4.2 vault with real-shaped generated memory and a PowerShell-formatted configuration, through every

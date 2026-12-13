@@ -1,12 +1,18 @@
 {
   "schemaVersion": 1,
   "package": "firstbrain",
-  "targetVersion": "1.0.0",
+  "targetVersion": "1.1.0",
   "migrations": [
     {
       "from": "0.4.2",
       "to": "1.0.0",
       "spec": "migrations/0.4.2-to-1.0.0/migration.json",
+      "reviewed": true
+    },
+    {
+      "from": "1.0.0",
+      "to": "1.1.0",
+      "spec": "migrations/1.0.0-to-1.1.0/migration.json",
       "reviewed": true
     }
   ]

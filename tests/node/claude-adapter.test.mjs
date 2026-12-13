@@ -369,11 +369,11 @@ test('SessionStart replaces a health record of an earlier version or of the pre-
     await writeFile(healthPath, JSON.stringify({ schemaVersion: 1, ...previous, status: 'healthy', code: 'READY', stage: 'session-start', updatedAt: '2026-12-01T00:00:00.000Z', lastFailure }));
     await handleHook(root, { session_id: 'session-eeee-0011', transcript_path: sourcePath, hook_event_name: 'SessionStart' }, { spawnWorker: () => {} });
     const record = await health(root);
-    assert.deepEqual([record.adapter, record.version, record.status, record.code, record.stage], ['firstbrain-claude', '1.0.0', 'healthy', 'READY', 'session-start']);
+    assert.deepEqual([record.adapter, record.version, record.status, record.code, record.stage], ['firstbrain-claude', PACKAGE_VERSION, 'healthy', 'READY', 'session-start']);
     assert.deepEqual(record.lastFailure, lastFailure, 'The earlier failure detail was dropped.');
   }
   // A current record (here a degraded one) is left for the workers to update.
-  await writeFile(healthPath, JSON.stringify({ schemaVersion: 1, adapter: 'firstbrain-claude', version: '1.0.0', status: 'degraded', code: 'API_FAILURE', stage: 'summary', updatedAt: '2026-12-01T00:00:00.000Z', lastFailure }));
+  await writeFile(healthPath, JSON.stringify({ schemaVersion: 1, adapter: 'firstbrain-claude', version: PACKAGE_VERSION, status: 'degraded', code: 'API_FAILURE', stage: 'summary', updatedAt: '2026-12-01T00:00:00.000Z', lastFailure }));
   await handleHook(root, { session_id: 'session-eeee-0011', transcript_path: sourcePath, hook_event_name: 'SessionStart' }, { spawnWorker: () => {} });
   assert.equal((await health(root)).status, 'degraded');
 });

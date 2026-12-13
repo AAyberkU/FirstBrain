@@ -11,7 +11,7 @@ export const PACKAGE_ID = 'firstbrain';
 // The official version marker at the vault root (`.beyin-version` before 1.0.0; the runtime never
 // reads the legacy name).
 export const VERSION_MARKER = '.firstbrain-version';
-export const PACKAGE_VERSION = '1.0.0';
+export const PACKAGE_VERSION = '1.1.0';
 const STATE_ROOT = path.join('.brain', 'runtime', 'state');
 const CURSOR_FILE = path.join(STATE_ROOT, 'plugin-cursors.json');
 const COMPILE_FILE = path.join(STATE_ROOT, 'plugin-compile.json');

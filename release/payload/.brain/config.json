@@ -1,7 +1,7 @@
 {
   "$schema": "./runtime/schemas/config.schema.json",
   "schemaVersion": 1,
-  "brainVersion": "1.0.0",
+  "brainVersion": "1.1.0",
   "scope": {
     "work": true,
     "personal": true

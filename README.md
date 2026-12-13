@@ -125,10 +125,10 @@ always targets the current working directory.
 ```sh
 mkdir ~/brain
 cd ~/brain
-node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode plan       # read-only checks
-node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode apply      # copy the payload, journaled
-node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode verify     # re-hash everything
-node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode finalize   # git init, baseline commit, version marker
+node "$HOME/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs" --mode plan       # read-only checks
+node "$HOME/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs" --mode apply      # copy the payload, journaled
+node "$HOME/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs" --mode verify     # re-hash everything
+node "$HOME/firstbrain-build/firstbrain-1.1.0/scripts/install.mjs" --mode finalize   # git init, baseline commit, version marker
 ```
 
 Plan and Apply accept these options:
@@ -275,7 +275,7 @@ each choice is in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Status and scope
 
-Version **1.0.0**, the first public release.
+Version **1.1.0** (what changed: [`CHANGELOG.md`](CHANGELOG.md)). 1.0.0 was the first public release.
 
 - **Claude Code** is the primary harness (CLI 2.1.277 or later).
 - **Kilo** is an experimental adapter (`--harness kilo` or `both`), tested against Kilo CLI 7.8.1 on
@@ -308,13 +308,13 @@ About 650 tests on the Node.js built-in test runner. They run against temporary 
 Claude Code and Kilo executables; they never call a live model or touch a real vault. The installer,
 updater, and lifecycle tests build this source as the predecessor and upgrade it to a synthetic next
 release, so a fresh clone runs every fault loop. Only the tests of the one-time 0.4.2 -> 1.0.0
-upgrade need archived releases that are not in this repository; they skip, and the gate prints one
-note. A passing run is recorded against the digest of the Git source tree, so run the suite from a
-Git checkout. The Kilo plugin-load smoke test is skipped unless Kilo CLI 7.8.1 is installed. CI runs
-the test runner through [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and
-[`.github/workflows/published-upgrade.yml`](.github/workflows/published-upgrade.yml) installs every
-published release from its GitHub asset and upgrades it with the current Fast route and Full updater
-(`tests/published-upgrade.mjs`).
+upgrade need archived releases (0.4.2 and 1.0.0) that are not in this repository; they skip, and the
+gate prints one note. A passing run is recorded against the digest of the Git source tree, so run
+the suite from a Git checkout. The Kilo plugin-load smoke test is skipped unless Kilo CLI 7.8.1 is
+installed. CI runs the test runner through [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
+and [`.github/workflows/published-upgrade.yml`](.github/workflows/published-upgrade.yml) installs
+every published release from its GitHub asset and upgrades it with the current Fast route and Full
+updater (`tests/published-upgrade.mjs`).
 
 Repository map:
 

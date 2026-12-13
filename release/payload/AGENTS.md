@@ -63,11 +63,9 @@ harness's delegation tool.
   `people/_index.md`. Never edit or imitate them by hand or put notes inside their markers.
 - Everything else, including the rest of `people/` and any folder the user adds, is user-owned: never
   delete or overwrite it unasked; this includes `CLAUDE.local.md` and `.claude/settings.local.json`.
-- Before changing `workspace/<project>/`, read its note in `projects/` and the repository's own
-  `AGENTS.md`. Run shell, Git, build, test, and package commands inside the repository, never from
-  the vault root. Brain automation never writes project content into `workspace/`.
-- A vault session does not load a workspace repository's own skills. When working in one that has
-  `.claude/skills/` or `.kilo/skill/`, list them and read the `SKILL.md` of each that fits the task.
+- Before changing `workspace/<project>/`, read its `projects/` note, its `AGENTS.md`, and its
+  fitting `SKILL.md` files (vault sessions skip them). Run shell, Git, build, test, and package
+  commands in it, never from the vault root; Brain automation never writes project content there.
 - A `workspace/` child with its own `.git` owns its history and remotes and stays ignored by Brain
   root Git (a child without `.git` is root content); commit or push there when the user asks or a
   `memory/rules.md` standing permission covers it; every force push needs explicit user approval.

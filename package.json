@@ -1,6 +1,6 @@
 {
   "name": "firstbrain",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "A local, Markdown-first memory runtime for coding agents (Claude Code primary, Kilo experimental).",

@@ -17,7 +17,7 @@ Auto selects Claude Code when `CLAUDECODE=1` and Kilo otherwise. Kilo checks run
 coverage) run only when `harnesses.claudeCode.enabled`. Stale health for the inactive harness is a
 warning, not a failure. `Integrity` runs only the manifest, DEV overlay ledger, managed-hash, and
 configuration checks; the Fast route uses it right after Apply. Doctor prints the installed version,
-for example `1.0.0 + DEV overlay 1a2b3c4d (layer 1, source commit 0123abc)`.
+for example `1.1.0 + DEV overlay 1a2b3c4d (layer 1, source commit 0123abc)`.
 
 During the 0.4.2 to 1.0.0 upgrade, Apply deliberately retains the predecessor manifest, replaces the
 38 kept predecessor managed files (from their current, possibly overlaid, bytes), creates the 10

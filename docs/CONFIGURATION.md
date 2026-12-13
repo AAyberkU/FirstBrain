@@ -411,14 +411,14 @@ including `secrets/` in vault mode.
 
 ## Paths
 
-Path mappings are fixed constants in v1.0.0: every key maps to the same-named portable root. They are
+Path mappings are fixed constants in 1.x: every key maps to the same-named portable root. They are
 present to document the layout, not as customization points. Startup, installer, and doctor reject
 changed mappings. Absolute paths, traversal, reparse points, junctions, and symlinks are rejected.
 
 ## Cloud and optional products
 
 `cloudSync.enabled`, `mem0.enabled`, and `persona.enabled` are false. Enabling them is unsupported in
-1.0.0 and requires a future reviewed release rather than an ad hoc configuration change.
+1.x and requires a future reviewed release rather than an ad hoc configuration change.
 
 The 0.4.2 to 1.0.0 migration changes `brainVersion` to `1.0.0` in place and adds
 `"language": "Turkish"` when no `language` key exists, because every 0.4.2 vault was instructed to
@@ -431,8 +431,10 @@ installer, the updater, the doctor, and the runtime accept the optional `git.bac
 optional `secrets` block (exactly `{ "mode": "block" | "vault" }`), and `language` alike. A later
 edge between 1.x releases is version-only unless its specification says otherwise: it changes
 `brainVersion` in place and preserves every other property, the reply language included. From the
-1.0.0 contract on, the updater also accepts and preserves the optional `maintenance`, `search`, and
-`review` blocks, validated like the runtime and the doctor validate them.
+1.0.0 contract on, the updater also accepts and preserves the optional `maintenance`, `search`,
+`review`, and `keepWarm` blocks, validated like the runtime and the doctor validate them. The
+1.0.0-to-1.1.0 edge is such a version-only edge: it turns no feature on, and a vault upgraded from
+1.0.0 gets a one-time offer of the features that are off instead.
 
 Between releases, a source change that needs a new configuration property declares a data step
 (`data-steps/`, operation `json-add-property`) that the Fast route applies: it adds the property only

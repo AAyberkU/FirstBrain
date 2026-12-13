@@ -16,6 +16,7 @@ import {
   copyFixture,
   createPredecessorBase,
   createUpdaterContext,
+  LEGACY_ARCHIVES,
   disposeUpdaterContext,
   findJournals,
   git,
@@ -34,11 +35,11 @@ import {
 const LEGACY_MARKER = '.beyin-version';
 let context;
 let base;
-const NO_ARCHIVE = archiveSkip(PREDECESSOR_VERSION);
+const NO_ARCHIVE = archiveSkip(...LEGACY_ARCHIVES);
 
 before(() => {
   if (NO_ARCHIVE) return;
-  context = createUpdaterContext('firstbrain-upgrade-legacy-faults-');
+  context = createUpdaterContext('firstbrain-upgrade-legacy-faults-', { legacy: true });
   base = createPredecessorBase(context);
 });
 

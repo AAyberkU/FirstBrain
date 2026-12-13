@@ -66,7 +66,7 @@ const isWindows = process.platform === 'win32';
 
 export const PACKAGE_NAME = 'firstbrain';
 export const PACKAGE_DISPLAY_NAME = 'FirstBrain';
-export const PACKAGE_VERSION = '1.0.0';
+export const PACKAGE_VERSION = '1.1.0';
 // Predecessor identities the Full updater accepts, and only on the predecessor side of a reviewed
 // edge that declares them in its `identity` block (the pre-1.0 identity, up to 0.4.2).
 export const LEGACY_PACKAGE_NAMES = Object.freeze(['kilo-brain']);

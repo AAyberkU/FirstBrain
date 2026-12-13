@@ -12,7 +12,11 @@ import { getPackageReleaseManifest } from '../../scripts/lib/package-common.mjs'
 import { archiveSkip } from './helpers/release-archives.mjs';
 import { cleanEnv, copyTree, PACKAGE_VERSION, readJson, removeDirectory, sha256, SOURCE_ROOT, tempDirectory } from './helpers/vault-fixture.mjs';
 
+// The frozen 0.4.2 -> 1.0.0 edge (built and kept, never run by this release) and the edge this release runs.
 const PREDECESSOR_VERSION = '0.4.2';
+const FROZEN_EDGE = `${PREDECESSOR_VERSION}-to-1.0.0`;
+const RELEASE_PREDECESSOR_VERSION = '1.0.0';
+const RELEASE_EDGE = `${RELEASE_PREDECESSOR_VERSION}-to-${PACKAGE_VERSION}`;
 let scratch;
 let release;
 let manifest;
@@ -195,12 +199,26 @@ test('Built manifest hashes every source release byte and excludes predecessor a
     }
   }
   assert.ok(!fs.existsSync(path.join(release, 'releases')), 'Built artifact contains immutable predecessor archives.');
-  const migration = readJson(release, `migrations/${PREDECESSOR_VERSION}-to-${PACKAGE_VERSION}/migration.json`);
   const managedPaths = manifest.files.filter((entry) => entry.managed === true).map((entry) => entry.installPath).sort();
+  // The edge this release runs: replace + add is exactly the shipped managed set.
+  const current = readJson(release, `migrations/${RELEASE_EDGE}/migration.json`);
+  assert.deepEqual(managedPaths, [...current.replaceManagedPaths, ...current.addManagedPaths].map(String).sort(), 'Migration replace+add allow-lists do not exactly match target managed paths.');
+  for (const removed of current.removeManagedPaths) assert.ok(!managedPaths.includes(removed), `Removed path is still shipped: ${removed}`);
+  // Managed paths 1.1.0 ships that 1.0.0 did not are declared create-only; nothing is removed.
+  assert.deepEqual(current.addManagedPaths.map(String).sort(), [
+    '.brain/runtime/claude/keepwarm.mjs', '.brain/runtime/claude/token-report.mjs', '.brain/runtime/claude/usage.mjs', '.claude/skills/brain-keepwarm/SKILL.md',
+  ], `The ${RELEASE_EDGE} edge must add exactly the reviewed managed paths.`);
+  assert.equal(current.replaceManagedPaths.length, 49, `The ${RELEASE_EDGE} edge must replace exactly the 49 managed paths of 1.0.0.`);
+  assert.deepEqual(current.removeManagedPaths, []);
+  assert.equal(managedPaths.length, 53);
+
+  // The frozen 0.4.2 -> 1.0.0 edge is shipped unchanged; its target set (replace + add) is exactly the
+  // 1.0.0 managed set, the predecessor set of the edge this release runs.
+  const migration = readJson(release, `migrations/${FROZEN_EDGE}/migration.json`);
   const reviewedPaths = migration.replaceManagedPaths.map(String).sort();
   const addedPaths = migration.addManagedPaths.map(String).sort();
   const removedPaths = migration.removeManagedPaths.map(String).sort();
-  assert.deepEqual(managedPaths, [...reviewedPaths, ...addedPaths].sort(), 'Migration replace+add allow-lists do not exactly match target managed paths.');
+  assert.deepEqual([...reviewedPaths, ...addedPaths].sort(), [...current.replaceManagedPaths, ...current.removeManagedPaths].map(String).sort(), 'The frozen edge target set is not the predecessor set of the release edge.');
   for (const removed of removedPaths) assert.ok(!managedPaths.includes(removed), `Removed path is still shipped: ${removed}`);
   // Managed paths 1.0.0 ships that 0.4.2 did not are declared create-only.
   assert.deepEqual(addedPaths, [
@@ -208,14 +226,14 @@ test('Built manifest hashes every source release byte and excludes predecessor a
     '.brain/runtime/doctor/brain-doctor-core.mjs', '.brain/runtime/doctor/compat.mjs', '.brain/runtime/doctor/dev-overlay.mjs',
     '.brain/runtime/doctor/safety.mjs', '.brain/runtime/doctor/table.mjs', '.brain/runtime/knowledge-review.mjs', '.brain/runtime/lib/identity.mjs',
     '.brain/runtime/thread-review.mjs', '.kilo/plugin/firstbrain.js', '.kilo/plugin/firstbrain.mjs',
-  ].sort(), `The ${PREDECESSOR_VERSION}-to-${PACKAGE_VERSION} edge must add exactly the reviewed managed paths.`);
-  assert.equal(reviewedPaths.length, 36, `The ${PREDECESSOR_VERSION}-to-${PACKAGE_VERSION} edge must replace exactly the 36 kept predecessor managed paths.`);
-  assert.equal(managedPaths.length, 49);
+  ].sort(), `The ${FROZEN_EDGE} edge must add exactly the reviewed managed paths.`);
+  assert.equal(reviewedPaths.length, 36, `The ${FROZEN_EDGE} edge must replace exactly the 36 kept predecessor managed paths.`);
+  assert.equal(reviewedPaths.length + addedPaths.length, 49);
   assert.deepEqual(removedPaths, ['.brain/managed/scripts/brain-checkpoint.ps1', '.brain/managed/scripts/brain-doctor.ps1', '.brain/runtime/powershell/Brain.Common.ps1', '.brain/runtime/powershell/Brain.Doctor.ps1', '.kilo/plugin/kilo-brain.js', '.kilo/plugin/kilo-brain.mjs']);
 });
 
-test(`The ${PREDECESSOR_VERSION}-to-${PACKAGE_VERSION} allow-lists match the managed paths of the immutable ${PREDECESSOR_VERSION} archive`, { skip: archiveSkip(PREDECESSOR_VERSION) }, () => {
-  const migration = readJson(release, `migrations/${PREDECESSOR_VERSION}-to-${PACKAGE_VERSION}/migration.json`);
+test(`The ${FROZEN_EDGE} allow-lists match the managed paths of the immutable ${PREDECESSOR_VERSION} archive`, { skip: archiveSkip(PREDECESSOR_VERSION) }, () => {
+  const migration = readJson(release, `migrations/${FROZEN_EDGE}/migration.json`);
   const predecessor = readJson(SOURCE_ROOT, `releases/${PREDECESSOR_VERSION}/release/manifest.json`);
   const predecessorPaths = predecessor.files.filter((entry) => entry.managed === true).map((entry) => entry.installPath).sort();
   const reviewedPaths = migration.replaceManagedPaths.map(String).sort();

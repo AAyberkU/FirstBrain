@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 // internal, and operational message bodies of either name are filtered, because Kilo sessions that
 // span the upgrade contain both.
 const PLUGIN_ID = 'firstbrain';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const INTERNAL_PREFIX = '__FIRSTBRAIN_INTERNAL__:';
 const LEGACY_INTERNAL_PREFIX = '__KILO_BRAIN_INTERNAL__:';
 const STATE_ROOT = path.join('.brain', 'runtime', 'state');

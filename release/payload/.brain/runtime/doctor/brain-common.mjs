@@ -688,7 +688,7 @@ export function getBrainMaintenanceSettings(config) {
 
 // Test-BrainAcceptedConfiguration. StrictMode property access is part of the contract: a missing
 // section throws its strict-property message instead of returning a failure list.
-export function testBrainAcceptedConfiguration(config, expectedVersion = '1.0.0') {
+export function testBrainAcceptedConfiguration(config, expectedVersion = '1.1.0') {
   assertMandatory(config, 'Config');
   const g = (...names) => psGetPath(config, ...names);
   const failures = [];

@@ -2,7 +2,7 @@
 
 ## Product
 
-- Package version is 1.0.0. Between releases the source keeps declaring the installed official version.
+- Package version is 1.1.0. Between releases the source keeps declaring the installed official version.
 - This repository is a distributable instruction, runtime, and template package; it is not a vault.
 - A real installation targets only the current working directory.
 - Package and reference sources remain outside the target during installation.
@@ -90,7 +90,7 @@
   `.brain/runtime/state/package-update-pending.json` exists.
 - `/brain-compile` in Claude Code runs `node .brain/runtime/claude/brain-claude.mjs compile` and prints
   the same result line as Kilo; manual compile never checkpoints. `brain-claude.mjs verify` is
-  read-only (no model call, no writes) and prints `CLAUDE ADAPTER: READY version=1.0.0
+  read-only (no model call, no writes) and prints `CLAUDE ADAPTER: READY version=1.1.0
   claude=<version>`, `CLAUDE ADAPTER: DISABLED ...`, or `CLAUDE ADAPTER: FAILED code=<CODE>
   stage=<stage>`.
 - The required `harnesses` configuration block follows `models`: `kilo.enabled` (boolean) and
@@ -121,7 +121,7 @@
 - Default Claude Code summary model: `sonnet`; default compile model: `opus`.
 - All model identifiers are configurable within their harness's accepted forms.
 - The plugin API surface must pass the isolated real Kilo CLI 7.8.1 load smoke test before release.
-- Version 1.0.0 is tested with Kilo 7.8.1 (`supportedKiloVersion`). The installer, updater, and doctor
+- Version 1.1.0 is tested with Kilo 7.8.1 (`supportedKiloVersion`). The installer, updater, and doctor
   require a working Kilo CLI whenever the Kilo harness is enabled; a different Kilo version is only a
   warning (doctor reports `Kilo CLI and model catalog` as WARN), never a failure. The installer, updater, and doctor parse the configured
   provider and model references and require those exact references in Kilo's no-inference catalog.
@@ -335,8 +335,13 @@
   commit succeed.
 - Release SHA-256 verification and plugin presence are mandatory at every installation stage.
 - Existing or incompatible installations fail closed rather than being merged or overwritten.
-- The only direct upgrade edge for 1.0.0 is 0.4.2 to 1.0.0 (each release has exactly one edge; older
-  vaults upgrade release by release). Its configuration migration promotes `brainVersion` and adds
+- The only direct upgrade edge for 1.1.0 is 1.0.0 to 1.1.0 (each release has exactly one edge; older
+  vaults upgrade release by release). It is version-only: it promotes `brainVersion`, preserves every
+  other configuration property (the optional `language`, `git.backup`, `secrets`, `maintenance`,
+  `search`, `review`, and `keepWarm` blocks included) and turns no feature on, replaces the 49
+  managed paths of 1.0.0, creates 4 (`.brain/runtime/claude/usage.mjs`, `token-report.mjs`, and
+  `keepwarm.mjs`, and `.claude/skills/brain-keepwarm/SKILL.md`), removes none, and runs no data step.
+- The 1.0.0 release's only edge was 0.4.2 to 1.0.0. Its configuration migration promotes `brainVersion` and adds
   `"language": "Turkish"` when no `language` key exists; the optional `git.backup` and `secrets`
   blocks are preserved. The 36 kept 0.4.2 managed paths are replaced, 13 are created (including
   `.brain/runtime/lib/identity.mjs` and `.kilo/plugin/firstbrain.{mjs,js}`), and 6 are removed (the
@@ -367,7 +372,7 @@
   alternate index and journals the exact expected tree before commit. Restart reconciliation restores
   only recognized source-index state, resumes only that exact target tree, or completes an exact
   promoted target marker; unrecognized staged content or a substitute commit fails closed. A live
-  owner is never recovered, and `.firstbrain-version` 1.0.0 is the final semantic target filesystem operation.
+  owner is never recovered, and writing `.firstbrain-version` is the final semantic target filesystem operation.
 - The Fast route (DEV overlay) is the default route for every package change; a Full versioned
   release is cut only when the user asks for one. Fast never changes the official version, installed
   manifest, `.brain/runtime/VERSION`, version marker, or Git history, and requires the source to

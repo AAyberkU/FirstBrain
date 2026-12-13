@@ -3515,8 +3515,8 @@ function reviewShellQuote(value) {
 
 // The hourly task that runs `review check` for the vault at `root` (it exits at once when no run is due).
 // Windows: a per-user Task Scheduler task (runs only while the user is signed in, never wakes the
-// computer, no elevation) started through `conhost.exe --headless`; macOS and Linux: a launchd agent or a
-// cron line to install by hand.
+// computer, no elevation) started through `conhost.exe --headless`; macOS: a per-user launchd agent; Linux:
+// a marked crontab line. The manual `instructions` are printed when automatic registration fails.
 export function reviewScheduleDefinition({ root, platform = process.platform, nodePath = process.execPath, scriptPath }) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   const script = scriptPath ?? paths.join(root, '.brain', 'runtime', 'claude', 'brain-claude.mjs');
@@ -3543,33 +3543,44 @@ export function reviewScheduleDefinition({ root, platform = process.platform, no
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
       '<plist version="1.0"><dict>',
       `  <key>Label</key><string>${label}</string>`,
-      `  <key>ProgramArguments</key><array><string>${nodePath}</string><string>${script}</string><string>review</string><string>check</string></array>`,
-      `  <key>WorkingDirectory</key><string>${root}</string>`,
+      `  <key>ProgramArguments</key><array><string>${reviewXmlEscape(nodePath)}</string><string>${reviewXmlEscape(script)}</string><string>review</string><string>check</string></array>`,
+      `  <key>WorkingDirectory</key><string>${reviewXmlEscape(root)}</string>`,
       '  <key>StartInterval</key><integer>3600</integer>',
       '</dict></plist>',
     ].join('\n');
     return {
-      platform, taskName: label,
+      platform, taskName: label, label, plist,
       instructions: [`Save this as ~/Library/LaunchAgents/${label}.plist, then run: launchctl load ~/Library/LaunchAgents/${label}.plist`, plist,
         `Remove it with: launchctl unload ~/Library/LaunchAgents/${label}.plist && rm ~/Library/LaunchAgents/${label}.plist`],
     };
   }
+  const cronLine = `7 * * * * ${command.replaceAll('%', '\\%')}`;
   return {
-    platform, taskName: `firstbrain-review-${id}`,
-    instructions: ['Add this line with crontab -e (the check runs hourly and exits at once when no review is due):', `7 * * * * ${command}`],
+    platform, taskName: `firstbrain-review-${id}`, cronLine,
+    instructions: ['Add this line with crontab -e (the check runs hourly and exits at once when no review is due):', cronLine],
   };
 }
 
-export async function reviewScheduleCommand(root, { unregister = false, dryRun = false, runPowerShell } = {}) {
-  const definition = reviewScheduleDefinition({ root });
-  if (definition.platform !== 'win32') {
-    return { lines: unregister ? [`Remove the ${definition.taskName} job you installed.`] : [...definition.instructions, 'SCHEDULE: NOT INSTALLED (install it by hand as shown)'], exitCode: 0 };
+function reviewXmlEscape(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+// Registers or removes the hourly check through the shared scheduler module (applySchedule in ../doctor/compat.mjs).
+// `runner`, `homeDir`, `platform`, and `nodePath` exist for tests; `runPowerShell(script)` is the older
+// Windows-only test hook and still works.
+export async function reviewScheduleCommand(root, { unregister = false, dryRun = false, runPowerShell, runner, homeDir, platform = process.platform, nodePath = process.execPath } = {}) {
+  const definition = reviewScheduleDefinition({ root, platform, nodePath });
+  const scheduler = await import(new URL('../doctor/compat.mjs', import.meta.url).href);
+  const hourly = unregister ? '' : ' hourly';
+  if (dryRun) return { lines: [scheduler.scheduleDryRunText(definition, { unregister, ...(homeDir ? { homeDir } : {}) }), `SCHEDULE: DRY RUN task=${definition.taskName}${hourly}`], exitCode: 0 };
+  const run = runner ?? (runPowerShell ? (file, args) => runPowerShell(args[args.length - 1]) : undefined);
+  const result = await scheduler.applySchedule(definition, { unregister, runner: run, ...(homeDir ? { homeDir } : {}) });
+  if (!result.ok) {
+    const manual = definition.instructions && !unregister ? definition.instructions : [];
+    return { lines: [...manual, `SCHEDULE: FAILED ${clip(oneLine(result.detail), 300)}${manual.length ? ' (install it by hand as shown)' : ''}`], exitCode: 1 };
   }
-  if (dryRun) return { lines: [unregister ? definition.unregister : definition.register, `SCHEDULE: DRY RUN task=${definition.taskName}${unregister ? '' : ' hourly'}`], exitCode: 0 };
-  const script = unregister ? definition.unregister : definition.register;
-  const result = await (runPowerShell ?? ((text) => runProcess({ file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', text] }, { cwd: root, env: { ...process.env }, timeoutMs: 120_000 })))(script);
-  if (result.code !== 0) return { lines: [`SCHEDULE: FAILED ${clip(oneLine(result.stderr || `exit ${result.code}`), 300)}`], exitCode: 1 };
-  return { lines: [unregister ? `SCHEDULE: REMOVED task=${definition.taskName}` : `SCHEDULE: REGISTERED task=${definition.taskName} hourly`], exitCode: 0 };
+  if (result.action === 'not-registered') return { lines: [`SCHEDULE: NOT REGISTERED task=${definition.taskName} (nothing to remove)`], exitCode: 0 };
+  return { lines: [unregister ? `SCHEDULE: REMOVED task=${definition.taskName}` : `SCHEDULE: REGISTERED task=${definition.taskName}${hourly}`], exitCode: 0 };
 }
 
 // --- Entry points ----------------------------------------------------------------------------------
@@ -3629,6 +3640,12 @@ export async function handleHook(root, input, options = {}) {
     // pre-1.0 adapter, id kilo-brain-claude) wrote it: this session start passed the installation
     // checks, so the doctor's stale-record warning clears with the first session after an upgrade.
     const previousHealth = await readHealth(root);
+    // The first start after an upgrade from a release before the install-time feature questions
+    // records the one-time feature offer (shown by sessionStartNotices below). `options.adapterVersion`
+    // exists for tests.
+    if (typeof runtime.recordFeatureOfferEvidence === 'function') {
+      await runtime.recordFeatureOfferEvidence(ctx, { previousVersion: previousHealth?.version, currentVersion: options.adapterVersion ?? ADAPTER_VERSION }).catch(() => false);
+    }
     if (previousHealth === undefined || previousHealth?.adapter !== ADAPTER_ID || previousHealth?.version !== ADAPTER_VERSION) {
       await recordOutcome(root, runtime, clock, 'session-start', { status: 'healthy', code: 'READY' });
     }

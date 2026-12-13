@@ -647,5 +647,5 @@ test('the CLI runs a dry review through the Claude test double with isolated too
   assert.match(statusRun.stdout, /^REVIEW STATUS: scheduled=off every 28 days, window 24 h before the weekly reset, gate=built-in,/u);
   const schedule = spawnSync(process.execPath, [brainClaude(root), 'review', 'register-schedule', '--dry-run', '--vault', root], { encoding: 'utf8', env, cwd: root });
   assert.equal(schedule.status, 0);
-  assert.match(schedule.stdout, process.platform === 'win32' ? /SCHEDULE: DRY RUN task=\\FirstBrain\\FirstBrain review [a-f0-9]{8} hourly/u : /SCHEDULE: NOT INSTALLED/u);
+  assert.match(schedule.stdout, /\nSCHEDULE: DRY RUN task=(?:\\FirstBrain\\FirstBrain review |dev\.firstbrain\.review\.|firstbrain-review-)[a-f0-9]{8} hourly\n$/u);
 });

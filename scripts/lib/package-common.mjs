@@ -691,12 +691,101 @@ export function setPackageConfigHarnesses(bytes, harness, name = '.brain/config.
   return bom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), out]) : out;
 }
 
+// The installer's feature choices (install.mjs --backup, --secrets, --auto-hint, --review; the
+// scheduled doctor has no configuration key). A fresh installation writes each choice explicitly, so
+// the installed configuration records it; the payload configuration omits all four, which keeps
+// existing vaults (and the runtime defaults for absent blocks) unchanged.
+export const DEFAULT_BACKUP_REMOTE = 'backup';
+const CONFIG_GIT_LAST_LINE = /("maxAutomaticCheckpointsPerLocalDay"[ \t]*:[ \t]*[0-9]+)(\r?\n)([ \t]*)\}/gu;
+const CONFIG_ROOT_END = /(\r?\n)\}\s*$/u;
+
+/**
+ * The configuration bytes with the installer's feature choices written: `git.backup` (only when
+ * `backupUrl` is a non-empty string: enabled, remote `backup`, that URL, pushAfterCheckpoint) as the
+ * last property of `git`, and the top-level `secrets` (`{ "mode": secrets }`), `search`
+ * (`{ "autoContext": autoHint }`), and `review` (`{ "enabled": review }`) blocks appended after the
+ * last top-level property. A choice that is null or undefined writes nothing. Every other byte stays
+ * unchanged; throws when the configuration already holds one of these properties or has another layout.
+ */
+export function setPackageConfigInstallFeatures(bytes, { backupUrl = null, secrets = null, autoHint = null, review = null } = {}, name = '.brain/config.json') {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  const bom = buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bom ? buffer.subarray(3) : buffer); } catch { throw fail(`${name} is not strict UTF-8.`); }
+  const source = psParseJson(text);
+  if (!isPsObject(source)) throw fail(`${name} root must be a JSON object.`);
+  const expected = JSON.parse(text);
+  let result = text;
+  if (backupUrl !== null && backupUrl !== undefined) {
+    const backup = { enabled: true, remote: DEFAULT_BACKUP_REMOTE, url: String(backupUrl), pushAfterCheckpoint: true };
+    if (!testPackageBackupConfiguration(backup)) throw fail('The backup repository URL is not an accepted git.backup URL.');
+    if (!isPsObject(expected.git) || Object.hasOwn(expected.git, 'backup')) throw fail(`${name} must have a git block without a backup.`);
+    const matches = [...result.matchAll(CONFIG_GIT_LAST_LINE)];
+    if (matches.length !== 1) throw fail(`${name} must end its git block with the maxAutomaticCheckpointsPerLocalDay line.`);
+    const [whole, last, newline, indent] = matches[0];
+    const inner = `${indent}  `;
+    const block = [
+      `${inner}"backup": {`,
+      `${inner}  "enabled": true,`,
+      `${inner}  "remote": ${JSON.stringify(DEFAULT_BACKUP_REMOTE)},`,
+      `${inner}  "url": ${JSON.stringify(backup.url)},`,
+      `${inner}  "pushAfterCheckpoint": true`,
+      `${inner}}`,
+    ].join(newline);
+    result = `${result.slice(0, matches[0].index)}${last},${newline}${block}${newline}${indent}}${result.slice(matches[0].index + whole.length)}`;
+    expected.git.backup = backup;
+  }
+  const blocks = [];
+  if (secrets !== null && secrets !== undefined) {
+    if (secrets !== 'vault' && secrets !== 'block') throw fail(`Invalid secrets mode '${psString(secrets)}': use vault or block.`);
+    blocks.push(['secrets', 'mode', secrets]);
+  }
+  if (autoHint !== null && autoHint !== undefined) blocks.push(['search', 'autoContext', autoHint === true]);
+  if (review !== null && review !== undefined) blocks.push(['review', 'enabled', review === true]);
+  if (blocks.length > 0) {
+    const end = CONFIG_ROOT_END.exec(result);
+    if (end === null) throw fail(`${name} must end with its closing brace.`);
+    const newline = end[1];
+    const added = blocks.map(([key, property, value]) => {
+      if (Object.hasOwn(expected, key)) throw fail(`${name} already contains ${key}.`);
+      expected[key] = { [property]: value };
+      return [`  ${JSON.stringify(key)}: {`, `    ${JSON.stringify(property)}: ${JSON.stringify(value)}`, '  }'].join(newline);
+    });
+    const tail = result.slice(end.index + end[1].length);
+    result = `${result.slice(0, end.index)},${newline}${added.join(`,${newline}`)}${newline}${tail}`;
+  }
+  if (JSON.stringify(JSON.parse(result)) !== JSON.stringify(expected)) throw fail(`${name} could not take the installation choices without changing another property.`);
+  const out = Buffer.from(result, 'utf8');
+  return bom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), out]) : out;
+}
+
+/**
+ * The installation choices recorded in an installed configuration (the inverse of
+ * setPackageConfigInstallFeatures): each is null when its property is absent.
+ */
+export function getPackageConfigInstallFeatures(config) {
+  const get = (...names) => names.reduce((value, key) => (value !== null && value !== undefined && isPsObject(value) && psProperty(value, key) !== null ? psProperty(value, key).value : null), config);
+  const backup = get('git', 'backup');
+  const backupUrl = backup !== null && psGet(backup, 'enabled') === true && typeof psGet(backup, 'url') === 'string' ? psGet(backup, 'url') : null;
+  const secrets = get('secrets', 'mode');
+  const autoHint = get('search', 'autoContext');
+  const review = get('review', 'enabled');
+  return {
+    backupUrl,
+    secrets: typeof secrets === 'string' ? secrets : null,
+    autoHint: typeof autoHint === 'boolean' ? autoHint : null,
+    review: typeof review === 'boolean' ? review : null,
+  };
+}
+
 /**
  * The configuration a fresh installation writes: the release payload configuration with
- * `"language": <language>` inserted after brainVersion and the harness flags of `harness`.
+ * `"language": <language>` inserted after brainVersion, the harness flags of `harness`, and the
+ * installation feature choices (setPackageConfigInstallFeatures; none when `features` is omitted).
  */
-export function getPackageInstallConfigBytes(bytes, { language = DEFAULT_REPLY_LANGUAGE, harness = DEFAULT_INSTALL_HARNESS } = {}) {
-  return setPackageConfigHarnesses(insertPackageConfigLanguage(bytes, language), harness);
+export function getPackageInstallConfigBytes(bytes, { language = DEFAULT_REPLY_LANGUAGE, harness = DEFAULT_INSTALL_HARNESS, features = null } = {}) {
+  const configured = setPackageConfigHarnesses(insertPackageConfigLanguage(bytes, language), harness);
+  return features === null || features === undefined ? configured : setPackageConfigInstallFeatures(configured, features);
 }
 
 export function assertPackageTarget(packageRoot, targetRoot) {
@@ -926,11 +1015,15 @@ export function assertPackageConfig(targetRoot) {
  * remote policy, and the hybrid workspace boundary.
  */
 export const CONFIG_RELATIVE_PATH = '.brain/config.json';
+// The one-time feature offer state (see sessionStartNotices in the payload automation.mjs): a fresh
+// installation records that the user already chose, so the offer is never shown there.
+export const FEATURE_OFFER_RELATIVE_PATH = '.brain/runtime/state/feature-offer.json';
 
 /**
  * True when the installed configuration is exactly what a fresh installation writes from the release
  * payload configuration (hash-verified through `entry`): getPackageInstallConfigBytes with the
- * installed `language` and the installed harness selection (claude, kilo, or both).
+ * installed `language`, the installed harness selection (claude, kilo, or both), and the installation
+ * choices the configuration records (getPackageConfigInstallFeatures).
  */
 export function testPackageInstalledConfig(packageRoot, entry, target) {
   try {
@@ -941,7 +1034,7 @@ export function testPackageInstalledConfig(packageRoot, entry, target) {
     if (language === null || language.name !== 'language' || !testPackageLanguageName(language.value)) return false;
     const harness = getPackageInstallHarnessName(getPackageEnabledHarnesses(installed));
     if (harness === null) return false;
-    const expected = getPackageInstallConfigBytes(fs.readFileSync(source), { language: language.value, harness });
+    const expected = getPackageInstallConfigBytes(fs.readFileSync(source), { language: language.value, harness, features: getPackageConfigInstallFeatures(installed) });
     return sha256Bytes(expected) === getPackageSha256(target);
   } catch {
     return false;
@@ -1256,15 +1349,20 @@ export function newPackageInstalledManifestContent(manifest) {
 /**
  * Copies the install payload into an empty target under a journal; rolls back on any failure. The
  * configuration (.brain/config.json) is written as the payload bytes with `"language": <language>`
- * inserted after brainVersion and the harness flags of `harness` (getPackageInstallConfigBytes); the
- * journal records both.
+ * inserted after brainVersion, the harness flags of `harness`, and the installation choices of
+ * `features` (getPackageInstallConfigBytes); the journal records all three (`choices`, when given,
+ * is the journal's record of the feature choices, read again by Finalize). With `featureOffer` (an
+ * object), Apply also creates .brain/runtime/state/feature-offer.json with that content before the
+ * installed manifest, so the session-start feature offer for upgraded vaults never appears in a
+ * fresh installation; the file is journaled like every created file and ignored by Git.
  */
-export function invokePackageApplyFresh(packageRoot, targetRoot, manifest, { language = DEFAULT_REPLY_LANGUAGE, harness = DEFAULT_INSTALL_HARNESS } = {}) {
+export function invokePackageApplyFresh(packageRoot, targetRoot, manifest, { language = DEFAULT_REPLY_LANGUAGE, harness = DEFAULT_INSTALL_HARNESS, features = null, choices = null, featureOffer = null } = {}) {
   if (!testPackageLanguageName(language)) throw fail(`Invalid reply language '${psString(language)}': use a language name such as English or Turkish.`);
   if (!Object.hasOwn(INSTALL_HARNESSES, psString(harness))) throw fail(`Invalid harness '${psString(harness)}': use claude, kilo, or both.`);
   const transaction = newPackageTransaction(targetRoot);
   transaction.data.language = language;
   transaction.data.harness = harness;
+  if (choices !== null && choices !== undefined) transaction.data.choices = choices;
   savePackageTransaction(transaction);
   try {
     for (const entry of getPackageInstallEntries(manifest)) {
@@ -1279,7 +1377,7 @@ export function invokePackageApplyFresh(packageRoot, targetRoot, manifest, { lan
       if (relative === CONFIG_RELATIVE_PATH) {
         const sourceBytes = fs.readFileSync(source);
         if (psNe(sha256Bytes(sourceBytes), toLowerInvariant(psString(psGet(entry, 'sha256'))))) throw fail(`Release configuration failed SHA-256 verification: ${relative}`);
-        const configured = getPackageInstallConfigBytes(sourceBytes, { language, harness });
+        const configured = getPackageInstallConfigBytes(sourceBytes, { language, harness, features });
         const descriptor = openFile(destination, 'wx');
         try {
           fs.writeSync(descriptor, configured);
@@ -1292,6 +1390,21 @@ export function invokePackageApplyFresh(packageRoot, targetRoot, manifest, { lan
       }
       copyPackageFileCreateNew(source, destination);
       if (psNe(getPackageSha256(destination), toLowerInvariant(psString(psGet(entry, 'sha256'))))) throw fail(`Copied file failed SHA-256 verification: ${relative}`);
+    }
+
+    if (featureOffer !== null && featureOffer !== undefined) {
+      const offerPath = resolvePackageRelativePath(targetRoot, FEATURE_OFFER_RELATIVE_PATH);
+      if (exists(offerPath)) throw fail(`No-overwrite collision: ${FEATURE_OFFER_RELATIVE_PATH}`);
+      addPackageDirectoryTracked(targetRoot, parentPath(offerPath), transaction);
+      transaction.data.createdFiles.push(FEATURE_OFFER_RELATIVE_PATH);
+      savePackageTransaction(transaction);
+      const descriptor = openFile(offerPath, 'wx');
+      try {
+        fs.writeSync(descriptor, Buffer.from(`${JSON.stringify(featureOffer, null, 2)}\n`, 'utf8'));
+        fs.fsyncSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
     }
 
     const installedRelative = INSTALLED_MANIFEST_RELATIVE_PATH;

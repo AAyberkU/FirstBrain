@@ -26,7 +26,8 @@ test('repeated options are refused instead of the last one winning', () => {
   assert.throws(() => parseInstallArguments(['--mode=plan', '--recover-previous', '--recover-previous']), /--recover-previous is given more than once/u);
   assert.throws(() => parseDoctorArguments(['--mode', 'verify', '--mode=verify']), /--mode is given more than once/u);
   assert.throws(() => parseBuildArguments(['--force', '--force', '--output-directory', 'x']), /--force is given more than once/u);
-  assert.deepEqual(parseInstallArguments(['--mode', 'plan', '--recover-previous']), { mode: 'Plan', recoverPrevious: true, language: null, harness: null });
+  assert.deepEqual(parseInstallArguments(['--mode', 'plan', '--recover-previous']), { mode: 'Plan', recoverPrevious: true, language: null, harness: null, backup: null, secrets: null, scheduledDoctor: null, autoHint: null, review: null });
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--backup', 'off', '--backup=create']), /--backup is given more than once/u);
   assert.throws(() => parseInstallArguments(['--mode', 'plan', '--harness', 'kilo', '--harness=both']), /--harness is given more than once/u);
   assert.throws(() => parseInstallArguments(['--mode', 'plan', '--language', 'English', '--language=Turkish']), /--language is given more than once/u);
   const seen = new Set();

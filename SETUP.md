@@ -28,6 +28,9 @@ is a Node.js module: the package runs on Windows, macOS, and Linux.
   authentication/provider access, and catalog entries for the configured summary and compile
   references (payload defaults `openai/gpt-6-luna` and `openai/gpt-6-sol`, using existing Kilo
   OpenAI OAuth rather than Kilo Gateway credits). The default installation never runs the Kilo CLI.
+- Optional: the GitHub CLI (`gh`), logged in (`gh auth login`), for the default private backup
+  repository. Without it, pass `--backup url:<url>` or `--backup off`; otherwise the backup is
+  skipped with a warning and the installation still succeeds.
 
 The target does not require PowerShell, Python, Bash, WSL, `npm install`, external Bun, runtime
 compilation, Obsidian, Mem0, or a separate API key. Kilo itself is tested on Windows; on macOS and
@@ -80,11 +83,28 @@ to Plan and Apply to choose the enabled harnesses: `claude` (the default) enable
 Verify and Finalize. Either value can be changed later by editing the configuration (see
 `docs/CONFIGURATION.md`).
 
+Five features are on by default in a new installation; `brain.md` has the installing agent ask the
+user about each before Apply. Add these options to Plan and Apply to turn one off or change it (they
+are refused on Verify and Finalize):
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--backup create\|create:<name>\|url:<url>\|off` | `create` | `git.backup`: a PRIVATE GitHub repository named `<folder>-backup` (or `<name>`), created by Apply with `gh` (an existing private one is reused), or the URL you give; the daily checkpoint adds the remote `backup` and pushes. Without a logged-in `gh`, or for a public repository, the backup is skipped with a warning. |
+| `--secrets vault\|block` | `vault` | `secrets.mode` |
+| `--scheduled-doctor on\|off` | `on` | Finalize registers the daily scheduled doctor |
+| `--auto-hint on\|off` | `on` | `search.autoContext` |
+| `--review on\|off` | `on` (`off` for `--harness kilo`) | `review.enabled`; Finalize registers the hourly review check |
+
+Apply writes the `secrets`, `search`, and `review` blocks explicitly whatever the choice, and
+`git.backup` only when a backup repository is used. An upgrade never changes these settings in an
+existing vault; see section 8.
+
 ### Plan
 
 Read-only. Validates path/reparse separation, target state, release hashes, plugin presence,
-version input, Node.js, and Git, and prints the reply language and harness selection Apply will
-write. Only when the selection enables Kilo does it also check the Kilo CLI (a version other than the
+version input, Node.js, and Git, and prints the reply language, harness selection, and feature
+choices Apply will write. For the default backup it asks `gh` (read-only) whether it is logged in and
+whether the repository exists, and says whether Apply will create it, reuse it, or skip the backup. Only when the selection enables Kilo does it also check the Kilo CLI (a version other than the
 tested 7.8.1 is only a warning), the exact configured model references, and the managed
 share/snapshot/LSP config; otherwise it prints that the Kilo harness is disabled and not checked.
 While Claude Code is enabled it reports the Claude Code CLI status as information or a warning. It
@@ -94,14 +114,18 @@ never prints resolved provider configuration.
 
 Copies payload files with create-new semantics. It writes a transaction journal and backup root
 outside the target under `<LocalAppData>/FirstBrain` (`%LOCALAPPDATA%` on Windows,
-`$XDG_DATA_HOME` or `~/.local/share` elsewhere). It writes the installed managed-file manifest
-but does not initialize Git and does not create `.firstbrain-version`.
+`$XDG_DATA_HOME` or `~/.local/share` elsewhere). Before the first target write it creates the
+private GitHub backup repository when that is the choice (`gh repo create <owner>/<name> --private`;
+it never pushes). It writes the configuration with the feature choices, records them in the journal,
+creates `.brain/runtime/state/feature-offer.json` (Git-ignored; it marks that the user already chose,
+so the one-time feature offer of upgraded vaults never appears), and writes the installed
+managed-file manifest, but does not initialize Git and does not create `.firstbrain-version`.
 
 ### Verify
 
 Read-only with respect to the target. Before finalization it re-hashes every initial payload file;
-the configuration must be exactly the payload configuration with the reply language and harness
-selection Apply wrote. For an established vault it re-hashes immutable managed runtime/control files
+the configuration must be exactly the payload configuration with the reply language, harness
+selection, and feature choices Apply wrote. For an established vault it re-hashes immutable managed runtime/control files
 while validating editable configuration and folder policy separately. It verifies the plugin,
 confirms that no Git remote exists, runs the Kilo checks of Plan when the installed configuration
 enables Kilo, and reports the Claude Code CLI status as in Plan. This is package verification
@@ -113,7 +137,11 @@ The version marker may still be absent during the initial Verify stage.
 Re-runs verification, initializes local Git, stages the exact version blob directly into the Git
 index, creates the requested installation baseline commit, verifies that the commit contains the
 version, then atomically writes `.firstbrain-version` as the final target filesystem write. No remote is
-created. A repeat finalization of the same healthy release is a no-op.
+created (the first daily checkpoint adds the backup remote). After the marker, Finalize registers the
+scheduled doctor and the hourly brain-review check when they were chosen, by running the vault's own
+`brain-doctor.mjs --mode register-schedule` and `brain-claude.mjs review register-schedule`; this
+changes only the OS scheduler, and a failed registration is a warning with the command to run later.
+A repeat finalization of the same healthy release is a no-op.
 
 ## 5. Recovery
 
@@ -187,10 +215,11 @@ An installation is reported as successful only after it passes:
 The background summaries are the other half of memory: after a session ends, its summary appears in
 `memory/daily/` and the next session start lists it under recent sessions.
 
-### Scheduled doctor (optional)
+### Scheduled doctor
 
 A daily doctor run tells you about problems at the next Claude Code session start instead of waiting
-for you to run `/brain-doctor`:
+for you to run `/brain-doctor`. A new installation registers it at Finalize unless
+`--scheduled-doctor off` was given; register or remove it later with:
 
 ```sh
 node .brain/managed/scripts/brain-doctor.mjs --mode register-schedule [--time 09:00] [--dry-run]
@@ -200,10 +229,12 @@ node .brain/managed/scripts/brain-doctor.mjs --mode unregister-schedule
 On Windows this registers a per-user Task Scheduler task `\FirstBrain\FirstBrain doctor <id>` (runs
 while you are signed in, no stored password or elevation, a missed run starts when the computer is next
 available) whose action is `conhost.exe --headless node brain-doctor.mjs --mode scheduled` in the
-vault, so no console window opens. `--dry-run` prints the PowerShell registration instead. On macOS the
-command prints a launchd agent (`~/Library/LaunchAgents/dev.firstbrain.doctor.<id>.plist` with a
-`StartCalendarInterval`), and on Linux a crontab line (or use a systemd user timer with
-`Persistent=true`); install those by hand. `--mode scheduled` runs Verify without output, stores the
+vault, so no console window opens. On macOS it writes a launchd agent
+(`~/Library/LaunchAgents/dev.firstbrain.doctor.<id>.plist` with a `StartCalendarInterval`) and loads
+it with `launchctl bootstrap gui/<uid>`; on Linux it adds one line, marked `# firstbrain-doctor-<id>`,
+to your crontab (replacing an earlier marked line; unregister removes only that line; a missed run is
+skipped). `--dry-run` prints the PowerShell script, property list, or crontab line instead. When
+registration fails, the command prints the manual steps and exits 1. `--mode scheduled` runs Verify without output, stores the
 check names and statuses of FAIL and WARN rows (the routine `Working tree status` excluded) in
 `.brain/runtime/state/doctor-scheduled.json`, and writes a one-shot notice that the next session start
 claims: shown once, repeated weekly while the same problems last, reported at once when they change,
@@ -288,11 +319,15 @@ node .brain/runtime/claude/brain-claude.mjs keywords apply keyword-plan.json --u
 
 Plan uses the summary model (about one call per 12 notes) and prints the token usage and cost; apply
 skips notes that changed after the plan, and `knowledge-review.mjs apply keyword-undo.json` reverses
-it. To add matching passages to every prompt automatically, set `"search": { "autoContext": true }`
-in `.brain/config.json` and start a new session; `brain-claude.mjs search-report` shows how often
+it. The auto-hint adds matching passages to every prompt automatically: a new installation sets
+`"search": { "autoContext": true }` in `.brain/config.json` unless `--auto-hint off` was given; change
+it there and start a new session; `brain-claude.mjs search-report` shows how often
 injected passages were opened or cited.
 
-### Monthly brain-review (optional)
+### Monthly brain-review
+
+A new installation sets `"review": { "enabled": true }` and registers the hourly check unless
+`--review off` was given.
 
 A model-driven review of the vault (see `docs/ARCHITECTURE.md`, "Monthly brain-review"). It checks
 your plan usage with the built-in reader first (`node .brain/runtime/claude/brain-claude.mjs usage`
@@ -421,6 +456,13 @@ Since 0.4.2 there are two routes that differ in ceremony, not capability:
 
 Run read-only Plan first. Nothing is applied automatically: the user approves every Apply after
 seeing the Plan change list.
+
+Neither route turns on a feature in an existing vault: the backup remote, secrets vault, scheduled
+doctor, auto-hint, and brain-review keep whatever the vault had. Instead, the first Claude Code
+session start after the vault reaches 1.1.0 or later (from an earlier release) adds one notice that
+lists the features that are off there, with how to enable each, and the agent offers them to the user
+once. The notice is recorded in `.brain/runtime/state/feature-offer.json` and never repeats; it does
+not appear in a fresh installation or when all five are already on.
 
 ### Fast (DEV overlay)
 
@@ -648,7 +690,8 @@ Doctor and both automatic checkpoint implementations require that exact case-sen
 to exist and satisfy its strict unique lowercase event/digest-pair schema.
 
 Both modes fail if the Brain root has any remote or an unsafe repository operation exists; child
-repository remotes are allowed. The one exception is the optional backup remote: when
+repository remotes are allowed. The one exception is the backup remote (a new installation configures
+a private GitHub repository by default, see section 4): when
 `.brain/config.json` enables `git.backup`, that single remote (with exactly its configured URL) is
 allowed, added by the checkpoint when missing, and every checkpoint run ends by pushing the current
 branch to it (never forced, no tags). A failed push keeps the commit, is recorded in

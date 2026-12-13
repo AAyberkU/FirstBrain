@@ -70,9 +70,10 @@ test('a finalized fixture vault is healthy and the doctor changes nothing', () =
     'Managed file SHA-256', 'Local Git repository', 'Workspace repository boundary', 'Git remote policy',
     'Baseline contains version marker', 'Working tree status', 'Runtime-state transcript hygiene', 'Processed-daily ledger',
     'Legacy identity markers', 'Compile freshness', 'Compile catalog size', 'Generated content and staged-checkpoint privacy', 'Generated person blocks',
-    'Automatic checkpoint limit', 'Automatic checkpoint status', 'Backup push status',
+    'Automatic checkpoint limit', 'Automatic checkpoint status', 'Backup push status', 'Backup repository visibility',
     'Rules file size', 'Instruction links', 'Inbox note age', 'Unreadable notes', 'Unsummarized sessions', 'Scheduled doctor',
   ]);
+  assert.deepEqual(doctorRow(result.stdout, 'Backup repository visibility'), { check: 'Backup repository visibility', status: 'PASS', detail: 'No backup remote is configured.' });
   for (const check of ['Rules file size', 'Instruction links', 'Inbox note age', 'Unreadable notes', 'Unsummarized sessions', 'Scheduled doctor']) {
     assert.equal(doctorRow(result.stdout, check).status, 'PASS', check);
   }
@@ -256,6 +257,7 @@ test('backup remote policy and the last push are checked offline', () => {
   assert.equal(doctorRow(missing.stdout, 'Git remote policy').status, 'WARN');
   assert.equal(git(root, ['remote']).stdout, '');
   assert.match(doctorRow(missing.stdout, 'Backup push status').detail, /^No push to the backup remote "backup" is recorded yet/u);
+  assert.deepEqual(doctorRow(missing.stdout, 'Backup repository visibility'), { check: 'Backup repository visibility', status: 'INFO', detail: 'The backup remote "backup" is not a GitHub repository; its visibility is not checked. Keep it private: it holds the whole brain.' });
   git(root, ['remote', 'add', 'backup', bare]);
   const head = git(root, ['rev-parse', 'HEAD']).stdout.trim();
   writeJson(root, '.brain/runtime/state/backup-state.json', { schemaVersion: 1, lastBackupPush: { at: new Date().toISOString(), date: '2026-12-09', ok: true, remote: 'backup', branch: 'main', commit: head } });

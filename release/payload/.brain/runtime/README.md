@@ -78,3 +78,9 @@ session index (`claude-sessions.json`).
 
 Runtime transaction staging, backups, and journals are deleted immediately after proven completion
 or rollback. Journals that still require recovery and locks owned by live processes are retained.
+
+`applySchedule` in `doctor/compat.mjs` registers and removes the vault's per-user OS schedules (the daily scheduled
+doctor and the hourly brain-review check): a Task Scheduler task on Windows, a launchd agent on macOS,
+and a marked crontab line on Linux, each through an injectable command runner. `brain-doctor.mjs
+--mode register-schedule`, `brain-claude.mjs review register-schedule`, and the installer's Finalize
+use it.

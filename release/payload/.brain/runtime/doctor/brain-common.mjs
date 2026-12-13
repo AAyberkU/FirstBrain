@@ -904,6 +904,51 @@ export function getBrainBackupPolicy(config) {
   return { remote: psString(backup.value.remote), url: psString(backup.value.url), pushAfterCheckpoint: backup.value.pushAfterCheckpoint === true };
 }
 
+/**
+ * `<owner>/<name>` of a GitHub backup URL (https://github.com/<owner>/<name>[.git],
+ * git@github.com:<owner>/<name>[.git], or ssh://git@github.com/<owner>/<name>[.git]), else null.
+ */
+export function getBrainGithubRepository(url) {
+  const match = /^(?:https:\/\/(?:www\.)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/iu.exec(String(url));
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+// The default runner of the GitHub CLI for the visibility check: `gh`, or the Node script named by
+// FIRSTBRAIN_TEST_GH_EXE (a missing file means gh is not installed). Read-only, 20-second timeout.
+export function runBrainGh(args, env = process.env) {
+  const override = env.FIRSTBRAIN_TEST_GH_EXE;
+  let result;
+  if (!isNullOrWhiteSpace(override)) {
+    if (!isFile(override)) return { code: null, stdout: '', stderr: '', error: Object.assign(new Error('gh not found'), { code: 'ENOENT' }) };
+    result = spawnSync(process.execPath, [override, ...args], { encoding: 'utf8', windowsHide: true, timeout: 20_000, env });
+  } else {
+    result = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, timeout: 20_000, env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } });
+  }
+  return { code: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error ?? null };
+}
+
+/**
+ * The doctor's `Backup repository visibility` row (warning only): `{ status, detail }`. PASS when no
+ * backup is configured or GitHub reports the repository private (or internal); WARN when it is public;
+ * INFO when the URL is not on GitHub or gh is missing, not logged in, offline, or has no access.
+ * Asks `gh repo view <owner>/<name> --json visibility` through `runGh(args)`; never prints the URL.
+ */
+export function getBrainBackupVisibility(policy, { runGh = (args) => runBrainGh(args) } = {}) {
+  if (!policy) return { status: 'PASS', detail: 'No backup remote is configured.' };
+  const repository = getBrainGithubRepository(policy.url);
+  if (repository === null) return { status: 'INFO', detail: `The backup remote "${policy.remote}" is not a GitHub repository; its visibility is not checked. Keep it private: it holds the whole brain.` };
+  const result = runGh(['repo', 'view', repository, '--json', 'visibility']);
+  const unknown = (reason) => ({ status: 'INFO', detail: `The visibility of the backup repository ${repository} is unknown (${reason}); make sure it is private.` });
+  if (result.error?.code === 'ENOENT') return unknown('the GitHub CLI gh is not installed');
+  if (result.error) return unknown(`gh did not answer: ${String(result.error.message ?? result.error).split(/\r?\n/u)[0]}`);
+  if (result.code !== 0) return unknown('gh is not logged in, offline, or has no access to it');
+  let visibility = '';
+  try { visibility = String(JSON.parse(result.stdout)?.visibility ?? '').toUpperCase(); } catch { visibility = ''; }
+  if (visibility === 'PUBLIC') return { status: 'WARN', detail: `The backup repository ${repository} is PUBLIC: anyone can read the whole brain, and in vault mode the credentials in secrets/. Make it private on GitHub (Settings, Danger Zone, Change visibility).` };
+  if (visibility === 'PRIVATE' || visibility === 'INTERNAL') return { status: 'PASS', detail: `The backup repository ${repository} is ${visibility.toLowerCase()}.` };
+  return unknown('gh returned no visibility');
+}
+
 export function getBrainGitConfigValues(root, key) {
   return runGit(root, ['config', '--get-all', key], [0, 1]).output.split(/\r?\n/u).filter((line) => !isNullOrWhiteSpace(line));
 }

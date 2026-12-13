@@ -7,10 +7,9 @@
 // and Integrity are read-only and exit 0 when healthy (Plan always), 1 when unhealthy or on error.
 // Scheduled runs Verify for the OS scheduler, writes only its own runtime state files (the last result
 // and a one-shot session-start notice), prints one line, and exits 0 unless it could not run.
-// Register-schedule creates (Windows) or prints (macOS, Linux) a daily scheduled task for it;
-// unregister-schedule removes the Windows task; --dry-run prints what would be registered. Loads the
-// doctor core installed in the vault in the current directory.
-import { spawnSync } from 'node:child_process';
+// Register-schedule creates a daily per-user scheduled task for it (Windows Task Scheduler, a macOS
+// launchd agent, or a marked crontab line on Linux); unregister-schedule removes it; --dry-run prints
+// what would be registered. Loads the doctor core installed in the vault in the current directory.
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -82,7 +81,8 @@ function shellQuote(value) {
 // The daily task that runs `--mode scheduled` for the vault at `root`. Windows: a per-user Task
 // Scheduler task (runs while the user is signed in, no password stored, no elevation) whose action
 // starts node through `conhost.exe --headless`, so no console window opens; a missed run starts when
-// the computer is next available. macOS and Linux: a launchd agent or a cron line to install by hand.
+// the computer is next available. macOS: a per-user launchd agent; Linux: a crontab line (a missed run
+// is skipped). The manual `instructions` are printed when automatic registration fails.
 export function scheduleDefinition({ root, time = DEFAULT_SCHEDULE_TIME, platform = process.platform, nodePath = process.execPath, scriptPath }) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   const script = scriptPath ?? paths.join(root, '.brain', 'managed', 'scripts', 'brain-doctor.mjs');
@@ -112,22 +112,27 @@ export function scheduleDefinition({ root, time = DEFAULT_SCHEDULE_TIME, platfor
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
       '<plist version="1.0"><dict>',
       `  <key>Label</key><string>${label}</string>`,
-      `  <key>ProgramArguments</key><array><string>${nodePath}</string><string>${script}</string><string>--mode</string><string>scheduled</string></array>`,
-      `  <key>WorkingDirectory</key><string>${root}</string>`,
+      `  <key>ProgramArguments</key><array><string>${xmlEscape(nodePath)}</string><string>${xmlEscape(script)}</string><string>--mode</string><string>scheduled</string></array>`,
+      `  <key>WorkingDirectory</key><string>${xmlEscape(root)}</string>`,
       `  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>`,
       '</dict></plist>',
     ].join('\n');
     return {
-      platform, taskName: label, time,
+      platform, taskName: label, label, plist, time,
       instructions: [`Save this as ~/Library/LaunchAgents/${label}.plist, then run: launchctl load ~/Library/LaunchAgents/${label}.plist`, plist,
         `Remove it with: launchctl unload ~/Library/LaunchAgents/${label}.plist && rm ~/Library/LaunchAgents/${label}.plist`],
     };
   }
+  const cronLine = `${minute} ${hour} * * * ${command.replaceAll('%', '\\%')}`;
   return {
-    platform, taskName: `firstbrain-doctor-${id}`, time,
-    instructions: ['Add this line with crontab -e (cron runs it daily; a missed run is skipped):', `${minute} ${hour} * * * ${command}`,
+    platform, taskName: `firstbrain-doctor-${id}`, cronLine, time,
+    instructions: ['Add this line with crontab -e (cron runs it daily; a missed run is skipped):', cronLine,
       'Or use a systemd user timer with OnCalendar=*-*-* ' + `${time}:00 and Persistent=true that runs the same command.`],
   };
+}
+
+function xmlEscape(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 async function loadCore(root) {
@@ -138,30 +143,31 @@ async function loadCore(root) {
   return import(pathToFileURL(doctorCore).href);
 }
 
-function runPowerShell(script) {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', windowsHide: true });
-  if (result.error || result.status !== 0) {
-    const reason = String(result.stderr || result.error?.message || '').split(/\r?\n/u).find((line) => line.trim()) ?? `exit ${result.status}`;
-    throw new Error(`PowerShell failed: ${reason.trim()}`);
-  }
+async function loadScheduler(root) {
+  return import(pathToFileURL(path.join(root, '.brain', 'runtime', 'doctor', 'compat.mjs')).href);
 }
 
-async function scheduleCommand(root, options, write) {
-  const definition = scheduleDefinition({ root, time: options.time ?? DEFAULT_SCHEDULE_TIME });
+// Registers or removes the daily task through the shared scheduler module (.brain/runtime/doctor/
+// compat.mjs): Task Scheduler on Windows, a launchd agent on macOS, a marked crontab line
+// elsewhere. `options.runner` and `options.homeDir` exist for tests. A failure prints the manual steps.
+export async function scheduleCommand(root, options, write, { runner, homeDir, platform = process.platform, nodePath = process.execPath } = {}) {
+  const definition = scheduleDefinition({ root, time: options.time ?? DEFAULT_SCHEDULE_TIME, platform, nodePath });
   const unregister = options.mode === 'UnregisterSchedule';
-  if (definition.platform !== 'win32') {
-    if (unregister) write(`Remove the ${definition.taskName} job you installed (see --mode register-schedule).`);
-    else for (const line of definition.instructions) write(line);
-    write('SCHEDULE: NOT INSTALLED (install it by hand as shown)');
-    return 0;
-  }
+  const scheduler = await loadScheduler(root);
+  const daily = unregister ? '' : ` daily=${definition.time}`;
   if (options.dryRun) {
-    write(unregister ? definition.unregister : definition.register);
-    write(`SCHEDULE: DRY RUN task=${definition.taskName}${unregister ? '' : ` daily=${definition.time}`}`);
+    write(scheduler.scheduleDryRunText(definition, { unregister, ...(homeDir ? { homeDir } : {}) }));
+    write(`SCHEDULE: DRY RUN task=${definition.taskName}${daily}`);
     return 0;
   }
-  runPowerShell(unregister ? definition.unregister : definition.register);
-  write(unregister ? `SCHEDULE: REMOVED task=${definition.taskName}` : `SCHEDULE: REGISTERED task=${definition.taskName} daily=${definition.time}`);
+  const result = await scheduler.applySchedule(definition, { unregister, runner, ...(homeDir ? { homeDir } : {}) });
+  if (!result.ok) {
+    if (definition.instructions && !unregister) for (const line of definition.instructions) write(line);
+    write(`SCHEDULE: FAILED task=${definition.taskName}: ${result.detail}${definition.instructions && !unregister ? ' (install it by hand as shown)' : ''}`);
+    return 1;
+  }
+  if (result.action === 'not-registered') write(`SCHEDULE: NOT REGISTERED task=${definition.taskName} (nothing to remove)`);
+  else write(unregister ? `SCHEDULE: REMOVED task=${definition.taskName}` : `SCHEDULE: REGISTERED task=${definition.taskName}${daily}`);
   return 0;
 }
 

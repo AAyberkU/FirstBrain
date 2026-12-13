@@ -115,7 +115,11 @@ import {
   getPackageEnabledHarnesses,
   getPackageHarnessConfigFailures,
   getPackageHybridWorkspaceGitIgnoreMigration,
+  getPackageKeepWarmConfigFailures,
   getPackageLanguageConfigFailures,
+  getPackageMaintenanceConfigFailures,
+  getPackageReviewConfigFailures,
+  getPackageSearchConfigFailures,
   getPackageSecretsConfigFailures,
   getPackageManagedEntries,
   getPackagePathKey,
@@ -306,6 +310,13 @@ export function assertUpdateConfigurationValue(config, expectedVersion) {
   // The optional reply language (1.0.0 and later); validated by getPackageLanguageConfigFailures.
   const languageContract = compareUpdateVersions(expectedVersion, LANGUAGE_CONTRACT_VERSION) >= 0;
   if (languageContract && config !== null && config !== undefined && isPsObject(config) && psProperty(config, 'language') !== null) topLevel.push('language');
+  // The optional maintenance, search, review, and keepWarm blocks (1.0.0 and later: added by Fast changes after
+  // the 1.0.0 release and written explicitly by fresh installations since); each is validated like the
+  // installer, the runtime, and the doctor validate it, and an upgrade preserves it.
+  const optionalBlocks = languageContract && config !== null && config !== undefined && isPsObject(config)
+    ? ['maintenance', 'search', 'review', 'keepWarm'].filter((name) => psProperty(config, name) !== null)
+    : [];
+  topLevel.push(...optionalBlocks);
   assertUpdateExactKeys(config, topLevel, 'Brain configuration');
   const get = (...names) => names.reduce((value, name) => psGet(value, name), config);
   assertUpdateExactKeys(get('scope'), ['work', 'personal'], 'scope configuration');
@@ -342,6 +353,9 @@ export function assertUpdateConfigurationValue(config, expectedVersion) {
   if (psNe(get('cloudSync', 'enabled'), false) || psNe(get('mem0', 'enabled'), false) || psNe(get('persona', 'enabled'), false)) failures.push('v1 exclusions');
   for (const secretsFailure of getPackageSecretsConfigFailures(config)) failures.push(secretsFailure);
   if (languageContract) for (const languageFailure of getPackageLanguageConfigFailures(config)) failures.push(languageFailure);
+  if (languageContract) {
+    for (const blockFailure of [...getPackageMaintenanceConfigFailures(config), ...getPackageSearchConfigFailures(config), ...getPackageReviewConfigFailures(config), ...getPackageKeepWarmConfigFailures(config)]) failures.push(blockFailure);
+  }
   for (const name of FIXED_PATHS) {
     if (psNe(psString(get('paths', name)), name)) { failures.push('fixed v1 paths'); break; }
   }

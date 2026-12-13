@@ -4,6 +4,9 @@
 //
 //   node <release>/scripts/install.mjs --mode plan|apply|verify|finalize [--recover-previous]
 //                                      [--language <name>] [--harness claude|kilo|both]
+//                                      [--backup create|create:<name>|url:<url>|off]
+//                                      [--secrets vault|block] [--scheduled-doctor on|off]
+//                                      [--auto-hint on|off] [--review on|off]
 //
 // Plan is read-only. Apply copies the payload under an external transaction journal and rolls back on
 // failure; --recover-previous (Apply only) first removes the created paths an interrupted Apply
@@ -25,10 +28,38 @@
 // "Brazilian Portuguese" (letters, spaces, apostrophes, hyphens, and parentheses; at most 64
 // characters). Change it later by editing .brain/config.json.
 //
+// Feature choices (Plan and Apply only; brain.md asks the user before Apply). Every feature is on by
+// default; Plan prints what each choice will do and Apply records them:
+// --backup (default create): create (or reuse) a PRIVATE GitHub repository named <folder>-backup with
+//   the GitHub CLI (create:<name> picks the name) when gh is installed and logged in, or use the
+//   repository URL the user supplies (url:<url>); Apply writes it as git.backup (remote "backup",
+//   pushAfterCheckpoint true) and the daily checkpoint adds the remote and pushes. Without gh (or for a
+//   public repository) the backup is skipped with a warning and the installation still succeeds. off
+//   writes no git.backup.
+// --secrets vault|block (default vault): secrets.mode.
+// --scheduled-doctor on|off (default on): Finalize registers the daily scheduled doctor (Windows Task
+//   Scheduler, macOS launchd, or the user's crontab) through the installed brain-doctor.mjs.
+// --auto-hint on|off (default on): search.autoContext.
+// --review on|off (default on with Claude Code, off for --harness kilo): review.enabled, and Finalize
+//   registers the hourly brain-review check through the installed brain-claude.mjs.
+// Apply writes the secrets, search, and review blocks explicitly whatever the choice, records the
+// choices in the external journal, and creates .brain/runtime/state/feature-offer.json, so the
+// one-time feature offer of upgraded vaults never appears in a fresh installation. A failed schedule
+// registration is a warning with the manual command; Finalize still passes.
+//
 // Flag names and mode values are case-insensitive.
 import path from 'node:path';
 
 import { isFile, isNullOrWhiteSpace, psContains, psGet, psNe, psString, resolveExecutable } from './lib/compat.mjs';
+import {
+  DEFAULT_INSTALL_CHOICES,
+  defaultGhRunner,
+  parseBackupChoice,
+  parseOnOff,
+  planBackup,
+  registerVaultSchedule,
+  resolveBackup,
+} from './lib/install-features.mjs';
 import {
   DEFAULT_INSTALL_HARNESS,
   DEFAULT_REPLY_LANGUAGE,
@@ -63,15 +94,21 @@ import {
 } from './lib/package-common.mjs';
 
 const MODES = { plan: 'Plan', apply: 'Apply', verify: 'Verify', finalize: 'Finalize' };
-const USAGE = 'Usage: node <release>/scripts/install.mjs --mode plan|apply|verify|finalize [--recover-previous] [--language <name>] [--harness claude|kilo|both]';
+const USAGE = 'Usage: node <release>/scripts/install.mjs --mode plan|apply|verify|finalize [--recover-previous] [--language <name>] [--harness claude|kilo|both] [--backup create|create:<name>|url:<url>|off] [--secrets vault|block] [--scheduled-doctor on|off] [--auto-hint on|off] [--review on|off]';
+// The Plan- and Apply-only options and their option keys.
+const CHOICE_OPTIONS = Object.freeze({
+  language: 'language', harness: 'harness', backup: 'backup', secrets: 'secrets',
+  'scheduled-doctor': 'scheduledDoctor', 'auto-hint': 'autoHint', review: 'review',
+});
 
 /**
- * `--mode <plan|apply|verify|finalize>` (required), `--recover-previous`, `--language <name>`, and
- * `--harness claude|kilo|both`; `--name=<value>` works too. `language` and `harness` are null when
- * the option is absent.
+ * `--mode <plan|apply|verify|finalize>` (required), `--recover-previous`, `--language <name>`,
+ * `--harness claude|kilo|both`, and the feature choices `--backup`, `--secrets`,
+ * `--scheduled-doctor`, `--auto-hint`, and `--review`; `--name=<value>` works too. Every option
+ * other than mode and recover-previous is null when absent (its default applies).
  */
 export function parseInstallArguments(argv) {
-  const options = { mode: null, recoverPrevious: false, language: null, harness: null };
+  const options = { mode: null, recoverPrevious: false, language: null, harness: null, backup: null, secrets: null, scheduledDoctor: null, autoHint: null, review: null };
   const seen = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const argument = String(argv[index]);
@@ -79,7 +116,7 @@ export function parseInstallArguments(argv) {
     const name = match ? match[1].toLowerCase() : '';
     rejectRepeatedArgument(seen, name, argument);
     if (name === 'recover-previous' && match[2] === undefined) { options.recoverPrevious = true; continue; }
-    if (name !== 'mode' && name !== 'language' && name !== 'harness') throw new Error(`Unknown argument: ${argument}`);
+    if (name !== 'mode' && !Object.hasOwn(CHOICE_OPTIONS, name)) throw new Error(`Unknown argument: ${argument}`);
     let value = match[2];
     if (value === undefined) {
       index += 1;
@@ -97,13 +134,22 @@ export function parseInstallArguments(argv) {
       options.harness = harness;
       continue;
     }
+    if (name === 'backup') { options.backup = parseBackupChoice(value); continue; }
+    if (name === 'secrets') {
+      const secrets = String(value).toLowerCase();
+      if (secrets !== 'vault' && secrets !== 'block') throw new Error(`Invalid --secrets value '${value}'; expected vault or block.`);
+      options.secrets = secrets;
+      continue;
+    }
+    if (name === 'scheduled-doctor' || name === 'auto-hint' || name === 'review') { options[CHOICE_OPTIONS[name]] = parseOnOff(name, value); continue; }
     const mode = MODES[String(value).toLowerCase()];
     if (!mode) throw new Error(`Invalid --mode value '${value}'; expected plan, apply, verify, or finalize.`);
     options.mode = mode;
   }
   if (options.mode === null) throw new Error(`Missing required argument --mode. ${USAGE}`);
-  if (options.language !== null && options.mode !== 'Plan' && options.mode !== 'Apply') throw new Error('--language is valid only with --mode plan or apply.');
-  if (options.harness !== null && options.mode !== 'Plan' && options.mode !== 'Apply') throw new Error('--harness is valid only with --mode plan or apply.');
+  for (const [flag, key] of Object.entries(CHOICE_OPTIONS)) {
+    if (options[key] !== null && options.mode !== 'Plan' && options.mode !== 'Apply') throw new Error(`--${flag} is valid only with --mode plan or apply.`);
+  }
   return options;
 }
 
@@ -121,11 +167,41 @@ function claudeCodeStatusLine(workingDirectory, kiloEnabled) {
   return `WARNING: Claude Code harness unavailable: ${claude.detail} Install Claude Code ${MINIMUM_CLAUDE_CODE_VERSION} or later before using it${kiloEnabled ? '; Kilo is unaffected' : ''}.`;
 }
 
+/**
+ * The effective feature choices: each absent option takes its default (DEFAULT_INSTALL_CHOICES); the
+ * brain-review default is on only while Claude Code is enabled, and on is refused without it.
+ */
+export function resolveInstallChoices({ backup = null, secrets = null, scheduledDoctor = null, autoHint = null, review = null } = {}, selected = INSTALL_HARNESSES[DEFAULT_INSTALL_HARNESS]) {
+  if (review === true && !selected.claudeCode) throw new Error('--review on needs the Claude Code harness (brain-review runs only in Claude Code); use --harness claude or both, or --review off.');
+  return {
+    backup: backup ?? DEFAULT_INSTALL_CHOICES.backup,
+    secrets: secrets ?? DEFAULT_INSTALL_CHOICES.secrets,
+    scheduledDoctor: scheduledDoctor ?? DEFAULT_INSTALL_CHOICES.scheduledDoctor,
+    autoHint: autoHint ?? DEFAULT_INSTALL_CHOICES.autoHint,
+    review: review ?? (selected.claudeCode ? DEFAULT_INSTALL_CHOICES.review : false),
+  };
+}
+
+const onOff = (value) => (value ? 'on' : 'off');
+
+// The Plan and Apply lines of the four choices other than the backup.
+function choiceLines(choices, verb) {
+  return [
+    `Secrets: ${choices.secrets}${choices.secrets === 'vault' ? ' (credentials the user gives are kept as plain text in secrets/; --secrets block refuses them)' : ' (credential material is refused in every persisted text)'}`,
+    `Scheduled doctor: ${onOff(choices.scheduledDoctor)}${choices.scheduledDoctor ? ` (daily, read-only; ${verb})` : ''}`,
+    `Auto-hint: ${onOff(choices.autoHint)} (search.autoContext${choices.autoHint ? '; at most two matching passages, 2,000 characters, per prompt' : ''})`,
+    `Brain-review: ${onOff(choices.review)}${choices.review ? ` (review.enabled; monthly, hourly check ${verb})` : ''}`,
+  ];
+}
+
 /** Runs one installer mode for the target in `cwd`; output lines go to `write`. */
-export async function runInstall({ mode, recoverPrevious = false, language = null, harness = null }, {
+export async function runInstall({ mode, recoverPrevious = false, language = null, harness = null, backup = null, secrets = null, scheduledDoctor = null, autoHint = null, review = null }, {
   cwd = process.cwd(),
   packageRoot = getPackageScriptRoot(import.meta.url),
   write = (line) => process.stdout.write(`${line}\n`),
+  env = process.env,
+  runGh = defaultGhRunner(env),
+  runNode,
 } = {}) {
   assertPackageNodeVersion();
   const replyLanguage = language === null || language === undefined ? DEFAULT_REPLY_LANGUAGE : String(language);
@@ -133,6 +209,7 @@ export async function runInstall({ mode, recoverPrevious = false, language = nul
   const harnessName = harness === null || harness === undefined ? DEFAULT_INSTALL_HARNESS : String(harness);
   if (!Object.hasOwn(INSTALL_HARNESSES, harnessName)) throw new Error(`Invalid harness '${harnessName}'; expected claude, kilo, or both.`);
   const selected = INSTALL_HARNESSES[harnessName];
+  const choices = resolveInstallChoices({ backup, secrets, scheduledDoctor, autoHint, review }, selected);
   const targetRoot = getPackageCanonicalPath(cwd);
   assertPackageTarget(packageRoot, targetRoot);
   const manifest = getPackageReleaseManifest(packageRoot);
@@ -162,6 +239,11 @@ export async function runInstall({ mode, recoverPrevious = false, language = nul
       write(`Reply language: ${replyLanguage} (written to .brain/config.json by Apply)`);
       write(`Harnesses: ${harnessText(harnessName)} (written to .brain/config.json by Apply)`);
       write(selected.kilo ? 'Kilo harness: CLI, model catalog, and project configuration checked' : 'Kilo harness: disabled (not checked; install with --harness kilo or both to enable it)');
+      if (state === 'Fresh') {
+        write('Feature choices (written to .brain/config.json by Apply; change them with --backup, --secrets, --scheduled-doctor, --auto-hint, and --review):');
+        for (const line of planBackup(choices.backup, targetRoot, runGh).lines) write(line);
+        for (const line of choiceLines(choices, 'registered by Finalize')) write(line);
+      }
       write('Version marker action: Finalize only, after baseline commit');
       if (selected.claudeCode) write(claudeCodeStatusLine(targetRoot, selected.kilo));
       break;
@@ -177,13 +259,32 @@ export async function runInstall({ mode, recoverPrevious = false, language = nul
           throw new Error(`An incomplete external transaction exists at ${journalPath}. Inspect it and rerun Apply with --recover-previous.`);
         }
       }
-      const transaction = invokePackageApplyFresh(packageRoot, targetRoot, manifest, { language: replyLanguage, harness: harnessName });
+      // The backup repository is resolved (and created with gh when needed) before any target write; a
+      // skipped backup is a warning, never a failure.
+      const backupResult = resolveBackup(choices.backup, targetRoot, runGh);
+      const recorded = {
+        backup: backupResult.outcome,
+        backupRepository: backupResult.repository,
+        secrets: choices.secrets,
+        scheduledDoctor: choices.scheduledDoctor,
+        autoHint: choices.autoHint,
+        review: choices.review,
+      };
+      const transaction = invokePackageApplyFresh(packageRoot, targetRoot, manifest, {
+        language: replyLanguage,
+        harness: harnessName,
+        features: { backupUrl: backupResult.url, secrets: choices.secrets, autoHint: choices.autoHint, review: choices.review },
+        choices: recorded,
+        featureOffer: { schemaVersion: 1, status: 'chosen-at-install', version: PACKAGE_VERSION, at: new Date().toISOString(), choices: { ...recorded, backup: backupResult.url !== null } },
+      });
       await assertPackageInstalledPayload(targetRoot, manifest, { verifyAllPayload: true, packageRoot });
       write('INSTALL APPLY: PASS');
       write(`External journal: ${transaction.path}`);
       write(`External backup root: ${transaction.data.backupRoot}`);
       write(`Reply language: ${replyLanguage}`);
       write(`Harnesses: ${harnessText(harnessName)}`);
+      for (const line of backupResult.lines) write(line);
+      for (const line of choiceLines(choices, 'registered by Finalize')) write(line);
       write('Version marker: intentionally absent');
       break;
     }
@@ -225,6 +326,15 @@ export async function runInstall({ mode, recoverPrevious = false, language = nul
       write(`Baseline commit: ${commit}`);
       write('Git remotes: 0');
       write(`Version marker: ${PACKAGE_VERSION} (final target write)`);
+      // The schedules are registered after the final target write: they change only the OS scheduler.
+      const recorded = psGet(journal, 'choices');
+      if (recorded !== null && recorded !== undefined) {
+        if (psGet(recorded, 'backup') === 'created' || psGet(recorded, 'backup') === 'reused' || psGet(recorded, 'backup') === 'url') {
+          write('Backup remote: "backup" from git.backup; the first daily checkpoint adds it and pushes');
+        }
+        write(psGet(recorded, 'scheduledDoctor') === true ? registerVaultSchedule(targetRoot, 'scheduledDoctor', { env, runNode }) : 'Scheduled doctor: off');
+        write(psGet(recorded, 'review') === true ? registerVaultSchedule(targetRoot, 'review', { env, runNode }) : 'Brain-review schedule: off');
+      }
       break;
     }
     default:

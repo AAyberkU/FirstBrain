@@ -26,6 +26,9 @@ The maintenance rows (`Rules file size`, `Instruction links`, `Inbox note age`, 
 `Unsummarized sessions`, `Scheduled doctor`) are warnings, never failures; list each with its next
 action. For unsummarized sessions, offer `node .brain/runtime/claude/brain-claude.mjs backfill --list`
 and, only if the user agrees, `backfill` (it makes model calls).
+`Backup repository visibility` is a warning too: when it says the GitHub backup repository is
+public, tell the user plainly that the whole brain (and with the secrets vault, the credentials) is
+exposed and that they should make it private on GitHub; INFO means the visibility could not be checked.
 
 For each failure, give the evidence and the safest next action. This check is read-only: do not
 edit, reinstall, add a remote, commit, or delete state.

@@ -243,13 +243,20 @@
 - Rule candidates (corrections and lasting preferences the user stated) are recorded only in the
   daily entry and offered once at a later session start while `memory/rules.md` is unchanged; the
   agent asks the user before saving one, and automation never writes `memory/rules.md`.
-- Session-start notices (scheduled doctor, rule candidates) share the 9,000-character continuity
-  budget; a doctor notice is shown to exactly one session start and repeated at most weekly while the
-  same problems last.
+- Session-start notices (scheduled doctor, brain-review, feature offer, rule candidates) share the
+  9,000-character continuity budget; a doctor notice is shown to exactly one session start and
+  repeated at most weekly while the same problems last. The feature offer appears at most once, only
+  in a vault upgraded from a release before 1.1.0, and only when one of the five install-time features
+  is off.
 - Maintenance doctor rows (rules size, instruction links, inbox age, unreadable notes, unsummarized
-  sessions, scheduled doctor) are read-only warnings and never change the verdict. The scheduled
-  doctor writes only its own runtime state files and is registered by the user, never by the
-  installer or the updater.
+  sessions, scheduled doctor) are read-only warnings and never change the verdict, like
+  `Backup repository visibility` (WARN only for a public GitHub backup repository). The scheduled
+  doctor writes only its own runtime state files; the installer registers it at Finalize when the
+  user chose it (the default), and the updater never does.
+- A fresh installation turns on the backup remote, the secrets vault, the scheduled doctor, the
+  auto-hint, and the monthly brain-review unless the user declines each (installer options; asked by
+  the installing agent). A skipped backup or failed schedule registration never fails the
+  installation. The Fast and Full upgrades never turn a feature on or change these settings.
 - Vault search is deterministic and local: no model call and no embeddings at query time. It ranks
   passages of compiled knowledge, thread entries, and project notes; a result shares at least two
   meaningful terms with the query (one for a one-word command-line query), and each note contributes
@@ -259,7 +266,8 @@
   frontmatter line; a note without keywords keeps the exact five-line frontmatter of earlier
   releases. The keyword backfill changes existing notes only through the hash-bound knowledge-review
   transaction, with an undo review.
-- The per-prompt search context (`search.autoContext`) is off by default. When on, it injects at most
+- The per-prompt search context (`search.autoContext`) is off when the block is absent and on in a
+  new installation unless declined. When on, it injects at most
   two passages (2,000 characters) labelled as data, never repeats a passage in a session before
   compaction, skips acknowledgements, synthetic prompts, slash commands, and subagent hooks, and
   injects nothing on any failure or after its time limit.
@@ -282,8 +290,10 @@
 
 ## Git and synchronization
 
-- Brain root Git is local-only and remotes are forbidden there, except one optional private backup
-  remote (`git.backup`, off by default) that only the checkpoint pushes to, never forced; a push
+- Brain root Git is local-only and remotes are forbidden there, except one private backup remote
+  (`git.backup`; absent in the payload configuration, configured by a new installation unless
+  declined, created private and never made public by FirstBrain) that only the checkpoint pushes to,
+  never forced; a push
   failure never fails or undoes a checkpoint. Independent workspace child remotes are allowed and
   are not inspected as Brain-root policy.
 - Installation creates one requested baseline commit.
@@ -405,7 +415,7 @@
   settings or hooks, and persist no session.
 - Package, target, and managed runtime ancestors must not be reparse points, junctions, or symlinks.
 - Credential handling follows the optional `secrets.mode` in `.brain/config.json` (`block` when
-  absent). `block` rejects credential material in every persisted text exactly as before. `vault`
+  absent; a new installation writes `vault` unless declined). `block` rejects credential material in every persisted text exactly as before. `vault`
   redacts credential matches from every model-generated memory object to `[secret → secrets/]`
   before validation (the summary is kept), skips the credential patterns (never the transcript,
   hidden-reasoning, or raw-message checks) in persistence and automatic checkpoints, skips the

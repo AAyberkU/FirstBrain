@@ -23,6 +23,8 @@ way it is; [`ARCHITECTURE.md`](ARCHITECTURE.md) describes what it does in full d
     hint](#13-local-keyword-search-with-an-optional-per-prompt-hint)
 14. [A monthly model review with a refuting
     verifier](#14-a-monthly-model-review-with-a-refuting-verifier)
+15. [Features on at install, existing vaults offered
+    once](#15-features-on-at-install-existing-vaults-offered-once)
 
 ## 1. Markdown files as the source of truth
 
@@ -385,7 +387,8 @@ labelled as data, ships disabled until measurements on real questions justify it
 **Consequences.** Search takes milliseconds after a Node.js start and needs no network. Recall of
 wording that shares no word with a note depends on the keywords, so the backfill and the compile
 prompt matter. A lexical hint can be wrong, which is why it is labelled as data, capped, deduplicated
-per session, measured with usage records, and off by default.
+per session, measured with usage records, and off when the configuration has no `search` block (new
+installations turn it on after asking; see section 15).
 
 ## 14. A monthly model review with a refuting verifier
 
@@ -420,3 +423,40 @@ the estimate learns from the last run. A wrong change can still pass both stages
 report and reversible with `review undo`, or through the checkpoint. Because model answers are cached
 by their exact input, an interrupted or failed run resumes cheaply and never applies a partial plan.
 
+## 15. Features on at install, existing vaults offered once
+
+**Context.** Five features were opt-in edits of `.brain/config.json` or separate commands: the private
+backup remote, the secrets vault, the scheduled doctor, the per-prompt auto-hint, and the monthly
+brain-review. Most users never found them, yet each changes what an installation is worth (a lost disk
+loses an unbacked brain), and two of them carry real risk (credentials in plain text, a model that
+edits notes on its own). An upgrade that switched them on silently would change behavior and spend
+tokens the user never agreed to.
+
+**Decision.** In a new installation all five are on by default, and `brain.md` has the installing
+agent ask about each before Apply, with one honest line of benefit and risk and yes as the default;
+the installer stays non-interactive and takes the answers as options (`--backup`, `--secrets`,
+`--scheduled-doctor`, `--auto-hint`, `--review`). Apply writes every choice explicitly; the backup
+repository is created private with the GitHub CLI or taken from a URL the user gives, and without
+either it is skipped with a warning rather than failing the installation. Finalize registers the
+schedules on Windows, macOS, and Linux. Existing installations are never changed by an upgrade:
+their configuration stays as it is, and the first Claude Code session after an upgrade to 1.1.0 or
+later shows one bounded notice that lists the features that are off and asks the agent to offer them,
+recorded so it is never shown again (and never in a fresh installation, which records that the user
+already chose). Doctor warns, without blocking anything, when the GitHub backup repository is public.
+
+**Alternatives considered.**
+
+- *Keep everything opt-in*: no surprise, but most vaults would stay without a backup or a health check.
+- *Turn the features on during the upgrade*: consistent defaults, but it changes a working vault and
+  starts spending tokens without consent.
+- *Interactive installer prompts*: simple for a person at a terminal, but the installer is run by an
+  agent with explicit stages; questions belong to the agent's conversation, answers to options.
+- *Check the repository visibility before every push*: safer, but a network call on every checkpoint;
+  the repository is created private, and the doctor reports a later change of visibility.
+
+**Consequences.** A new vault is backed up, checked daily, and reviewed monthly from the start, at
+the cost of storing credentials in plain text when the user agrees (also in the backup and in Git
+history) and of the brain-review's token use. A skipped backup or schedule registration leaves the
+installation valid, with the command to finish it later. Upgraded vaults keep their behavior until
+the user accepts the offer. The defaults live in the installer, not in the payload configuration, so
+the runtime meaning of an absent block (secrets `block`, auto-hint and review off) is unchanged.

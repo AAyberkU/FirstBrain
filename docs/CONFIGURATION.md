@@ -99,6 +99,30 @@ results stay in English unless translation would change meaning. Runtime startup
 updater, and doctor validate the key; it is user-configurable, so edit it by hand to change the
 language (a new session picks it up).
 
+## Installation choices
+
+A fresh installation asks about five features (`brain.md`, "Feature questions") and turns each on
+unless the user declines it. The installer options and what Apply writes:
+
+| Feature | Option (default) | Written by Apply |
+| --- | --- | --- |
+| Backup remote | `--backup create` (`create:<name>`, `url:<url>`, `off`) | `git.backup` (see "Backup remote") when a private repository is used; nothing when off or skipped |
+| Secrets vault | `--secrets vault` (`block`) | `"secrets": { "mode": "vault" }` or `{ "mode": "block" }` |
+| Scheduled doctor | `--scheduled-doctor on` (`off`) | nothing; Finalize registers the OS schedule |
+| Auto-hint | `--auto-hint on` (`off`) | `"search": { "autoContext": true }` or `false` |
+| Brain-review | `--review on` (`off`; `off` by default with `--harness kilo`) | `"review": { "enabled": true }` or `false`; Finalize registers the hourly check when on |
+
+The `secrets`, `search`, and `review` blocks are appended after `paths`, and `git.backup` after
+the last `git` property, each with the payload's layout and line endings; Installer Verify recomputes
+those exact bytes. The payload configuration itself still omits all four, so the runtime defaults for
+an absent block (secrets `block`, auto-hint and review off, no backup) are unchanged and existing
+configurations stay valid.
+
+Upgrades never change these settings: the Fast and Full routes keep `.brain/config.json` as it is
+(apart from what a migration edge states, such as `brainVersion`). A vault upgraded from a release
+before 1.1.0 instead gets a one-time offer at its first Claude Code session start (see "Local state",
+`feature-offer.json`).
+
 ## Maintenance
 
 ```json
@@ -139,7 +163,8 @@ valid and Fast needs no data step.
 The optional top-level `search` block holds only `autoContext` (boolean, default `false`); any other
 property or value fails the accepted contract (runtime startup, the installer and updater, and doctor
 validate it alike). The payload configuration omits the block, so the per-prompt context is off and
-existing configurations stay valid without a data step.
+existing configurations stay valid without a data step; a fresh installation writes the block
+explicitly, `true` unless `--auto-hint off` was given.
 
 - `autoContext: true` turns on the Claude Code `UserPromptSubmit` hook: each human prompt is matched
   against the vault search index and at most two passages (2,000 characters in total) are added as
@@ -176,9 +201,10 @@ The optional top-level `review` block configures the monthly brain-review (Claud
 absent property uses the default shown, and an absent `gateCommand` means the built-in usage reader.
 Any other property or an invalid value fails the accepted contract (runtime startup, the installer and
 updater, and doctor validate it alike); the payload configuration omits the block, so existing
-configurations stay valid without a data step.
+configurations stay valid without a data step. A fresh installation writes `"review": { "enabled": true }`
+(or `false` with `--review off`) and, when on, registers the hourly check at Finalize.
 
-- `enabled` (default `false`): the hourly scheduled check (`brain-claude.mjs review check`, registered
+- `enabled` (default `false` when absent): the hourly scheduled check (`brain-claude.mjs review check`, registered
   with `review register-schedule`) starts reviews only when this is true. A manual
   `review run` always works.
 - `intervalDays` (7 through 365; default 28): a scheduled review is due this many days after the last
@@ -263,9 +289,10 @@ session you will not come back to gains nothing from it.
 ## Secrets
 
 The optional top-level `secrets` object accepts exactly `{ "mode": "block" }` or
-`{ "mode": "vault" }`; any other shape fails the accepted contract. An absent block means `block`,
-the package default (the payload configuration omits the block, so existing configurations stay
-valid and Fast never needs to change them).
+`{ "mode": "vault" }`; any other shape fails the accepted contract. An absent block means `block`
+(the payload configuration omits the block, so existing configurations stay valid and Fast never
+needs to change them). A fresh installation writes the block explicitly: `vault` by default, `block`
+with `--secrets block`.
 
 - `block`: credential material (private keys, `sk-`, `github_pat_`, AWS access key IDs, bearer
   tokens, JWTs, and `password=`-style values) is rejected in every persisted text, so a summary that
@@ -331,8 +358,14 @@ an error. Manual checkpoints require explicit user intent and are not limited by
 
 ## Backup remote
 
-The Brain root has no Git remote by default. The optional `git.backup` object enables exactly one
-private backup remote:
+Without `git.backup` the Brain root has no Git remote; the payload configuration has none. A fresh
+installation adds it by default (`--backup`, see "Installation choices"): Apply creates a private
+GitHub repository with the GitHub CLI (`gh repo create <owner>/<folder>-backup --private`, or reuses
+an existing private one; never a public one) or takes the URL the user gives, and writes
+`"remote": "backup"` with that URL (the SSH URL when `gh` is set up for SSH, else HTTPS). Without a
+logged-in `gh` and no URL, the backup is skipped with a warning and the installation succeeds. There
+is no visibility check before each push. The `git.backup` object enables exactly one private backup
+remote:
 
 ```json
 "git": {
@@ -368,6 +401,10 @@ private backup remote:
   next checkpoint retries. The automatic checkpoint runs at most once a day, so the backup is daily.
 - Session context warns while the last push failed, and Doctor reports `Git remote policy` and
   `Backup push status` (offline: Doctor never fetches or pushes).
+- Doctor's `Backup repository visibility` row (warning only, never blocking) asks the GitHub CLI
+  (`gh repo view <owner>/<name> --json visibility`, read-only) about a GitHub backup URL: WARN when
+  the repository is public, PASS when it is private (or internal) or no backup is configured, and INFO
+  when the URL is not on GitHub or `gh` is missing, not logged in, offline, or has no access.
 
 Enable it only for a private repository you own: the backup holds the whole Brain-root history,
 including `secrets/` in vault mode.
@@ -393,7 +430,9 @@ version. The 1.0.0 accepted contract is the 0.4.2 contract plus the optional `la
 installer, the updater, the doctor, and the runtime accept the optional `git.backup` block, the
 optional `secrets` block (exactly `{ "mode": "block" | "vault" }`), and `language` alike. A later
 edge between 1.x releases is version-only unless its specification says otherwise: it changes
-`brainVersion` in place and preserves every other property, the reply language included.
+`brainVersion` in place and preserves every other property, the reply language included. From the
+1.0.0 contract on, the updater also accepts and preserves the optional `maintenance`, `search`, and
+`review` blocks, validated like the runtime and the doctor validate them.
 
 Between releases, a source change that needs a new configuration property declares a data step
 (`data-steps/`, operation `json-add-property`) that the Fast route applies: it adds the property only
@@ -430,8 +469,13 @@ knowledge, thread entries, and project notes; rebuilt from those files at any ti
 records (`search-usage.json`: hashed session keys, passage keys, note paths, times, and opened or
 cited flags of injected passages, and the time and result paths of command-line searches; never
 prompt or query text), the last scheduled doctor result (`doctor-scheduled.json`: time,
-duration, verdict, and the names and statuses of problem rows), and the one-shot doctor notice files
-(`doctor-notice.json`, `doctor-notice-shown.json`). The brain-review keeps its state in `review/`:
+duration, verdict, and the names and statuses of problem rows), the one-shot doctor notice files
+(`doctor-notice.json`, `doctor-notice-shown.json`), and the feature offer record
+(`feature-offer.json`: `status` `chosen-at-install` written by the installer's Apply with the
+choices; `pending` written at the first Claude Code session start of a 1.1.0 or later adapter while
+the earlier Claude Code or Kilo health record names an earlier version; then `shown` with the offered
+features, or `not-needed` when all five were on; the offer appears at most once and never in a fresh
+installation). The brain-review keeps its state in `review/`:
 `state.json` (the last applied run, dry run, check, failure, postponement, the last weekly reset time,
 the measured cost estimate, and the path and SHA-256 of the last report, so the next run archives it
 only when unedited), `cache/` (the structured answer and token usage of each model call,

@@ -67,7 +67,11 @@ Two adapters sit on these modules. The reviewed Kilo plugin (installed as `.kilo
 supplies structured data obtained through verified Kilo APIs. The Claude Code adapter in `claude/`
 (`adapter.mjs`, with the entry `brain-claude.mjs` and subcommands `hook`, `worker`, `compile`, and
 `verify`) supplies data read transiently from Claude Code session logs and is the only code here that
-invokes the Claude Code CLI; it requires Claude Code 2.1.277 or later. Runtime state is stored only
+invokes the Claude Code CLI; it requires Claude Code 2.1.277 or later. Beside it, `claude/usage.mjs`
+(`brain-claude.mjs usage` and `usage gate`, and the default brain-review gate) reads the plan usage
+from the undocumented account usage endpoint with the Claude Code login, never printing or storing the
+token, and `claude/token-report.mjs` (`usage report`) summarizes token use from the local Claude Code
+transcripts without writing anything. Runtime state is stored only
 under `state/`, which is Git-ignored and must never contain raw transcripts. It holds per-harness
 health (`plugin-health.json` for Kilo, `claude-health.json` for Claude Code) and the Claude Code
 session index (`claude-sessions.json`).

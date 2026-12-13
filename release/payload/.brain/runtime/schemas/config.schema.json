@@ -152,7 +152,7 @@
         "estimatedWeeklyPercent": { "description": "Weekly usage percent one run is assumed to cost until a run was measured (default 8).", "type": "number", "minimum": 0, "maximum": 100 },
         "checkpointBeforeApply": { "description": "Take a manual Brain-root checkpoint through the installed checkpoint script before applying (default true).", "type": "boolean" },
         "gateCommand": {
-          "description": "Program and arguments that print the plan usage as JSON (five_hour and seven_day with utilization and resets_at). No default: without it scheduled runs never start and a manual run needs --force.",
+          "description": "Program and arguments that print the plan usage as JSON (five_hour and seven_day with utilization and resets_at). When absent, the built-in usage reader (brain-claude.mjs usage) is used; an unknown reading never starts a scheduled run and a manual run needs --force.",
           "type": "array",
           "minItems": 1,
           "maxItems": 32,

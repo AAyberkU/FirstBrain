@@ -166,17 +166,17 @@ backfill do not depend on this setting.
     "weeklyLimit": 92,
     "estimatedWeeklyPercent": 8,
     "checkpointBeforeApply": true,
-    "gateCommand": ["python", "-I", "/path/to/usage.py", "--json"]
+    "gateCommand": ["node", "/path/to/my-usage-reader.mjs"]
   }
 }
 ```
 
 The optional top-level `review` block configures the monthly brain-review (Claude Code only; see
 "Monthly brain-review" in `docs/ARCHITECTURE.md`). The block and each property may be absent; an
-absent property uses the default shown, and `gateCommand` has no default. Any other property or an
-invalid value fails the accepted contract (runtime startup, the installer and updater, and doctor
-validate it alike); the payload configuration omits the block, so existing configurations stay valid
-without a data step.
+absent property uses the default shown, and an absent `gateCommand` means the built-in usage reader.
+Any other property or an invalid value fails the accepted contract (runtime startup, the installer and
+updater, and doctor validate it alike); the payload configuration omits the block, so existing
+configurations stay valid without a data step.
 
 - `enabled` (default `false`): the hourly scheduled check (`brain-claude.mjs review check`, registered
   with `review register-schedule`) starts reviews only when this is true. A manual
@@ -204,9 +204,15 @@ without a data step.
   shell, that print the plan usage. The last line of its output that starts with `{` must be a JSON
   object with `five_hour` and `seven_day`, each `{ "utilization": <percent used>, "resets_at": <ISO
   time> }` (the shape of the account's usage endpoint; both `null` means a window that has not started,
-  0%). A non-zero exit, a missing or non-numeric value, or no command at all is an unknown reading:
-  scheduled runs never start on it and a manual run needs `--force`. FirstBrain ships no usage reader
-  of its own.
+  0%). A non-zero exit or a missing or non-numeric value is an unknown reading: scheduled runs never
+  start on it and a manual run needs `--force`. A configured command always wins. Without one (the
+  default) the review uses the built-in reader, `brain-claude.mjs usage` (see "Plan usage" in
+  `docs/ARCHITECTURE.md`): it reads the same two windows from the account usage endpoint that Claude
+  Code itself calls, with the Claude Code login. That endpoint is not an official, documented API and
+  can change or disappear; when it fails (no login, a network or HTTP error, an unexpected answer) the
+  reading is unknown, so scheduled reviews do not start and a manual run needs `--force`.
+  `node .brain/runtime/claude/brain-claude.mjs usage --json` prints the reading in the gate command
+  format.
 
 ## Scope and persistence
 

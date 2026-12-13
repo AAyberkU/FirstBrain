@@ -294,9 +294,10 @@ injected passages were opened or cited.
 
 ### Monthly brain-review (optional)
 
-A model-driven review of the vault (see `docs/ARCHITECTURE.md`, "Monthly brain-review"). Configure a
-usage command first (`review.gateCommand` in `.brain/config.json`, see `docs/CONFIGURATION.md`), then
-try it without applying anything:
+A model-driven review of the vault (see `docs/ARCHITECTURE.md`, "Monthly brain-review"). It checks
+your plan usage with the built-in reader first (`node .brain/runtime/claude/brain-claude.mjs usage`
+shows the same reading; `review.gateCommand` in `.brain/config.json` replaces it, see
+`docs/CONFIGURATION.md`). Try it without applying anything:
 
 ```sh
 node .brain/runtime/claude/brain-claude.mjs review estimate          # inputs and estimated tokens, no model call
@@ -309,7 +310,26 @@ To run it every four weeks in the window before the weekly usage reset, set `"re
 true, ... }` and register the hourly check (`review register-schedule`; `--dry-run` prints the task
 first, `unregister-schedule` removes it). The check never starts a model call outside the window or
 without room in the usage gate; the next session start says when a review finished, was postponed,
-failed, or was interrupted.
+failed, or was interrupted. The built-in reader uses an undocumented account endpoint that Claude Code
+itself calls; if it stops answering, the reading is unknown and scheduled reviews wait (a manual
+`review run --force` still works).
+
+### Plan usage and token report (Claude Code)
+
+```sh
+node .brain/runtime/claude/brain-claude.mjs usage            # five-hour and weekly usage with reset times (--json: one line)
+node .brain/runtime/claude/brain-claude.mjs usage gate       # one JSON line; exit 0 go, 2 weekly cap, 3 stop file, 4 wait or unknown
+node .brain/runtime/claude/brain-claude.mjs usage report     # where tokens went in the last 7 days (--json, --days N, --session ID)
+```
+
+`usage` and `usage gate` read the Claude Code login (`.credentials.json` in `CLAUDE_CONFIG_DIR` or
+`~/.claude`, or the Claude Code Keychain item on macOS) at call time and never print or store the
+token. `usage gate` is meant as the first command of a big agent run: `--five-hour` (70) and
+`--weekly` (92) set the limits, `--wait SECONDS` polls every 90 seconds until there is room (an HTTP
+429 waits for the next poll), and the stop file `.brain/runtime/state/usage-gate-stop` (or
+`--stop-file PATH`) stops new work without killing running agents. `usage report` reads only the
+local transcripts under `~/.claude/projects` (or `--root DIR`) and prints counts and sizes, never
+message text.
 
 ### Recommended machine-local settings (not part of the package)
 

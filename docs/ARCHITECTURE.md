@@ -41,7 +41,8 @@ same vault. The Claude Code control plane is:
   only when the user invokes them.
 - `.brain/runtime/claude/adapter.mjs` is the only Claude Code event and CLI integration point.
   `.brain/runtime/claude/brain-claude.mjs` is its entry with the subcommands `hook`, `worker`,
-  `compile`, `verify`, `backfill`, `keywords`, `search-report`, and `review`.
+  `compile`, `verify`, `backfill`, `keywords`, `search-report`, `review`, and `usage` (the plan usage
+  reader `claude/usage.mjs` and the token report `claude/token-report.mjs`).
 
 `CLAUDE.md` and `.claude/` are package-managed like `AGENTS.md` and `.kilo/`. Machine-local
 `CLAUDE.local.md` and `.claude/settings.local.json` are user-owned and ignored by the payload
@@ -568,8 +569,10 @@ hook input, and does nothing when `FIRSTBRAIN_INTERNAL=1` is set (the marker of 
 or when the hook input carries an `agent_id` (the hook fired inside a subagent or agent-team teammate,
 whose outcome the lead session's log already records).
 Workers run detached; durable hashed cursors and the per-session lock make duplicate or concurrent
-hooks idempotent without a time window. The adapter has no direct HTTP or credential path: it relies
-on the existing Claude Code login and never requests or stores an API key.
+hooks idempotent without a time window. The adapter's model calls go through the Claude Code CLI with
+the existing Claude Code login; it never requests or stores an API key. Its one direct HTTP call is
+the read-only plan usage reader (`claude/usage.mjs`, see "Plan usage and token report"), which reads
+the Claude Code OAuth token at call time and never prints, logs, or stores it.
 
 Health is written to `.brain/runtime/state/claude-health.json` as code-only state
 (`{ schemaVersion: 1, adapter: "firstbrain-claude", version, status, code, stage, updatedAt,
@@ -765,10 +768,12 @@ the scripts collect inputs, check shapes, bind changes to bytes, back up, apply,
   usage before and after. A one-shot `review-notice.json` (done, postponed, postponed twice, failed)
   is claimed at the next session start and shown in `## Brain notices` and as a system message; a run
   whose process died while running is reported there once as interrupted.
-- Usage gate and schedule: `review.gateCommand` prints the plan usage (`five_hour` and `seven_day`, each
-  with `utilization` and `resets_at`). `review run` checks it and needs `--force` when the 5-hour usage
-  is at or above `review.fiveHourLimit` (70), the weekly usage plus the estimated cost reaches
-  `review.weeklyLimit` (92), or there is no reading. `review check` (no model call) runs hourly from
+- Usage gate and schedule: the plan usage (`five_hour` and `seven_day`, each with `utilization` and
+  `resets_at`) comes from `review.gateCommand` when it is configured and from the built-in reader
+  (`claude/usage.mjs`) otherwise; `review status` shows `gate=configured` or `gate=built-in`. An
+  unknown reading (from either source) never starts a scheduled run. `review run` checks it and needs
+  `--force` when the 5-hour usage is at or above `review.fiveHourLimit` (70), the weekly usage plus the
+  estimated cost reaches `review.weeklyLimit` (92), or there is no reading. `review check` (no model call) runs hourly from
   `review register-schedule` (a per-user Windows task through `conhost.exe --headless` that never wakes
   the computer and ignores a new instance while one runs; launchd and cron are printed for macOS and
   Linux). With `review.enabled`, it starts a run when one is due (`review.intervalDays` after the last
@@ -780,3 +785,51 @@ the scripts collect inputs, check shapes, bind changes to bytes, back up, apply,
   weekly increase, scaled to a run without cached answers, plus 20% (`review.estimatedWeeklyPercent`
   until then). `review estimate` prints the batch sizes and the estimated input tokens without a model
   call, and `review status` the state.
+
+### Plan usage and token report
+
+`brain-claude.mjs usage` (module `claude/usage.mjs`) reads the five-hour and seven-day utilization and
+reset times of the signed-in Claude account from `GET https://api.anthropic.com/api/oauth/usage` with
+the headers `anthropic-beta: oauth-2025-04-20` and `anthropic-version: 2023-06-01`, authorized with
+the Claude Code OAuth access token. This is the endpoint Claude Code itself calls; it is not an
+official, documented API and can change or disappear without notice, so every failure is an unknown
+reading rather than an error that stops anything else.
+
+- Credentials: `.credentials.json` in `CLAUDE_CONFIG_DIR` or `~/.claude` on Windows and Linux; on macOS
+  the Keychain item `Claude Code-credentials` (with Claude Code's 8-hex-digit suffix of the SHA-256 of
+  `CLAUDE_CONFIG_DIR` when that is set) through the `security` CLI, then the same file. The token is
+  read at call time, sent only in the request's `Authorization` header, and never printed, logged,
+  returned, or stored. The token is not refreshed: an expired login reads as `http-401` until Claude
+  Code refreshes it.
+- Unknown values: a window whose `utilization` and `resets_at` are both `null` has not started (0%).
+  Any other missing, `null`, or non-numeric value, a missing window, an HTTP error (429 included), a
+  network error or 20-second timeout, or an answer that is not JSON is unknown, never 0 and never room.
+  `usage` exits 1 on an unknown reading; `usage --json` prints the two windows as the endpoint sent
+  them (the `review.gateCommand` format) or `{"error": "<reason>"}`.
+- Gate: `usage gate [--wait SECONDS] [--stop-file PATH] [--five-hour 70] [--weekly 92]` prints one JSON
+  line and exits 0 (go: 5-hour below its limit and weekly below its limit), 2 (weekly at or above its
+  limit), 3 (the stop file exists; default `.brain/runtime/state/usage-gate-stop`), or 4 (5-hour at or
+  above its limit, or unknown, when the wait ran out). `--wait 0` (the default) checks once; a longer
+  wait polls every 90 seconds, which is also the back-off after an HTTP 429. Argument errors exit 2
+  with a usage message on stderr.
+- Review: without `review.gateCommand`, brain-review reads the usage through the same module (see
+  "Monthly brain-review"); a configured command always wins.
+- Token report: `usage report [--days N] [--project TEXT] [--session ID] [--top N] [--json] [--root
+  DIR]` (module `claude/token-report.mjs`) reads the local Claude Code transcripts
+  (`<projects>/<project>/<session>.jsonl` and `<session>/subagents/**/agent-*.jsonl`, with
+  `.meta.json` for agent type and model; `<projects>` is `--root`, `CLAUDE_CONFIG_DIR/projects`, or
+  `~/.claude/projects`) and writes nothing. It reports fresh tokens (input, output, 5-minute and
+  1-hour cache writes) and cache reads by day, model, project folder, main session versus subagent,
+  and agent type; the top sessions and turns (a prompt plus the subagents it started); the start of
+  main sessions whose first response is their own (measured first-request context and its estimated
+  parts: request-shape tool definitions and system blocks, instruction files, listings, hook context,
+  first user messages, other attachments) and of subagents; tool output and hook context sizes;
+  attachments by type; and the cache read/write ratio. Each API response (message id and request
+  id), tool result, hook context, and attachment is counted once and credited to the earliest
+  transcript, so forked and resumed sessions are not double-counted; `--session` also reads the
+  sessions it was derived from. `--days` (default 7, all time with `--session`; 0 means all time)
+  counts local days. Token numbers are measured; `est` numbers are characters divided by 4, with
+  characters counted as code points of Python-style JSON so the report matches the reference
+  implementation it was ported from. It prints only counts, sizes, ids, timestamps, and model, tool,
+  hook, agent-type, and instruction-file names, never message text. The transcript record types are
+  undocumented; a Claude Code format change can silently zero parts of the breakdown.

@@ -208,7 +208,14 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   project-specific rules to their notes, and updates stale profile facts, project status lines,
   and person profiles. `brain-claude.mjs review run --dry-run` shows the plan first; `review undo`
   reverses a whole run. An hourly scheduled check (no model) starts it every four weeks in the
-  window before your weekly usage reset, only when the usage gate you configure shows room.
+  window before your weekly usage reset, only when the usage gate shows room.
+- **Plan usage and token report** (Claude Code): `brain-claude.mjs usage` prints your plan's
+  five-hour and weekly usage with their reset times, read with your Claude Code login (the token is
+  never printed or stored); `usage gate` answers go, wait, weekly cap, or stop for big agent runs; and
+  `usage report` shows, read-only from your local Claude Code transcripts, where tokens went (by day,
+  model, project, session, subagent, session start, tool output, and hook context). The usage
+  endpoint is undocumented and can change: when it fails, the reading is unknown and scheduled
+  reviews do not start.
 - **Bulk review tools**: `thread-review.mjs` and `knowledge-review.mjs` apply reviewed batches of
   thread or knowledge changes without a model call, with plan, apply, and undo.
 - **Obsidian-compatible**: the vault is plain Markdown with no harness-specific format.

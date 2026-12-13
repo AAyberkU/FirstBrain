@@ -26,16 +26,26 @@ export const GIT_ENV = {
 export const CLEARED_ENV = [
   'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_PROJECT_DIR', 'KILO_PURE', 'KILO_CONFIG', 'KILO_CONFIG_CONTENT',
   'KILO_CONFIG_DIR', 'KILO_DISABLE_PROJECT_CONFIG', 'FIRSTBRAIN_INTERNAL', 'FIRSTBRAIN_TEST_KILO_EXE',
-  'FIRSTBRAIN_TEST_CLAUDE_EXE', 'KILO_BRAIN_INTERNAL', 'KILO_BRAIN_TEST_KILO_EXE', 'KILO_BRAIN_TEST_CLAUDE_EXE', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+  'FIRSTBRAIN_TEST_CLAUDE_EXE', 'FIRSTBRAIN_TEST_GH_EXE', 'FIRSTBRAIN_TEST_SCHEDULER_LOG', 'KILO_BRAIN_INTERNAL', 'KILO_BRAIN_TEST_KILO_EXE', 'KILO_BRAIN_TEST_CLAUDE_EXE', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CEILING_DIRECTORIES', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE',
 ];
+
+// Safe defaults every test process gets unless a test passes its own value: the GitHub CLI is
+// "not installed" (a missing FIRSTBRAIN_TEST_GH_EXE file), and OS schedule registration only appends
+// to a log file (the null device unless a test names its own) instead of touching Task Scheduler,
+// launchd, or crontab. So no test, and no installer
+// run with the default (all features on) choices, ever reaches the real gh or the real scheduler.
+export const TEST_SAFE_ENV = Object.freeze({
+  FIRSTBRAIN_TEST_GH_EXE: path.join(os.tmpdir(), 'firstbrain-test-gh-not-installed.mjs'),
+  FIRSTBRAIN_TEST_SCHEDULER_LOG: os.devNull,
+});
 
 export function cleanEnv(extra = {}) {
   const env = { ...process.env };
   for (const name of CLEARED_ENV) {
     for (const key of Object.keys(env)) if (key.toUpperCase() === name) delete env[key];
   }
-  return { ...env, ...extra };
+  return { ...env, ...TEST_SAFE_ENV, ...extra };
 }
 
 export function managedInstallPath(installPath) {
@@ -213,6 +223,46 @@ export function writeClaudeMock(directory, { versionLine = '2.1.285 (Claude Code
     '',
   ].join('\n'), 'utf8');
   return file;
+}
+
+// GitHub CLI mock (FIRSTBRAIN_TEST_GH_EXE .mjs overrides run with node). Its state is a JSON file:
+// { authenticated, login, protocol, repos: { "<owner>/<name>": { visibility } }, failCreate, failView };
+// `repo create` adds a PRIVATE repository to it. Every call is appended to `<state>.log` as JSON.
+export function writeGhMock(directory, state = {}, { name = 'gh-mock.mjs' } = {}) {
+  const file = path.join(directory, name);
+  const statePath = path.join(directory, `${name}.state.json`);
+  writeFileSync(statePath, `${JSON.stringify({ authenticated: true, login: 'octo-user', protocol: 'https', repos: {}, ...state }, null, 2)}\n`, 'utf8');
+  writeFileSync(file, [
+    "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';",
+    `const statePath = ${JSON.stringify(statePath)};`,
+    'const args = process.argv.slice(2);',
+    "appendFileSync(`${statePath}.log`, `${JSON.stringify(args)}\\n`);",
+    "const state = JSON.parse(readFileSync(statePath, 'utf8'));",
+    "const out = (text, code = 0) => { process.stdout.write(text); process.exit(code); };",
+    "const err = (text, code = 1) => { process.stderr.write(text); process.exit(code); };",
+    "const [a, b] = args;",
+    "if (a === '--version') out('gh version 2.99.0 (mock)\\n');",
+    "if (a === 'auth' && b === 'status') state.authenticated ? out('Logged in to github.com\\n') : err('You are not logged into any GitHub hosts.\\n');",
+    "if (a === 'api' && b === 'user') state.authenticated ? out(`${state.login}\\n`) : err('HTTP 401\\n');",
+    "if (a === 'config' && b === 'get') out(`${state.protocol}\\n`);",
+    "if (a === 'repo' && b === 'view') {",
+    "  if (state.failView) err('error connecting to api.github.com\\n');",
+    "  const repo = state.repos[args[2]];",
+    "  if (!repo) err(`GraphQL: Could not resolve to a Repository with the name '${args[2]}'. (repository)\\n`);",
+    "  const [owner, nameOnly] = args[2].split('/');",
+    "  out(JSON.stringify({ visibility: repo.visibility, url: `https://github.com/${owner}/${nameOnly}`, sshUrl: `git@github.com:${owner}/${nameOnly}.git` }) + '\\n');",
+    "}",
+    "if (a === 'repo' && b === 'create') {",
+    "  if (state.failCreate) err('HTTP 422: name already exists on this account\\n');",
+    "  if (!args.includes('--private')) err('mock gh: only private repositories are expected\\n');",
+    "  state.repos[args[2]] = { visibility: 'PRIVATE' };",
+    "  writeFileSync(statePath, JSON.stringify(state));",
+    "  out(`https://github.com/${args[2]}\\n`);",
+    "}",
+    "err(`mock gh: unsupported invocation ${JSON.stringify(args)}\\n`);",
+    '',
+  ].join('\n'), 'utf8');
+  return { file, statePath, log: `${statePath}.log` };
 }
 
 export function writePluginHealth(root, overrides = {}) {

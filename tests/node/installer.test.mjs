@@ -23,6 +23,7 @@ import {
   tempDirectory,
   updateConfig,
   writeClaudeMock,
+  writeGhMock,
   writeKiloMock,
   writePluginHealth,
   writeText,
@@ -120,9 +121,25 @@ after(() => {
 });
 
 test('command-line arguments', () => {
-  assert.deepEqual(parseInstallArguments(['--mode', 'plan']), { mode: 'Plan', recoverPrevious: false, language: null, harness: null });
-  assert.deepEqual(parseInstallArguments(['--MODE=Apply', '--recover-previous']), { mode: 'Apply', recoverPrevious: true, language: null, harness: null });
-  assert.deepEqual(parseInstallArguments(['--mode', 'apply', '--language', 'Brazilian Portuguese', '--harness=BOTH']), { mode: 'Apply', recoverPrevious: false, language: 'Brazilian Portuguese', harness: 'both' });
+  const none = { backup: null, secrets: null, scheduledDoctor: null, autoHint: null, review: null };
+  assert.deepEqual(parseInstallArguments(['--mode', 'plan']), { mode: 'Plan', recoverPrevious: false, language: null, harness: null, ...none });
+  assert.deepEqual(parseInstallArguments(['--MODE=Apply', '--recover-previous']), { mode: 'Apply', recoverPrevious: true, language: null, harness: null, ...none });
+  assert.deepEqual(parseInstallArguments(['--mode', 'apply', '--language', 'Brazilian Portuguese', '--harness=BOTH']), { mode: 'Apply', recoverPrevious: false, language: 'Brazilian Portuguese', harness: 'both', ...none });
+  // The feature choices: every one is null (its default) unless given.
+  assert.deepEqual(parseInstallArguments(['--mode', 'plan', '--backup', 'create:my-brain', '--secrets=BLOCK', '--scheduled-doctor', 'off', '--auto-hint', 'On', '--review=no']),
+    { mode: 'Plan', recoverPrevious: false, language: null, harness: null, backup: { mode: 'create', name: 'my-brain', url: null }, secrets: 'block', scheduledDoctor: false, autoHint: true, review: false });
+  assert.deepEqual(parseInstallArguments(['--mode', 'apply', '--backup', 'url:https://github.com/owner/brain.git']).backup, { mode: 'url', name: null, url: 'https://github.com/owner/brain.git' });
+  assert.deepEqual(parseInstallArguments(['--mode', 'apply', '--backup=OFF']).backup, { mode: 'off', name: null, url: null });
+  assert.deepEqual(parseInstallArguments(['--mode', 'apply', '--backup', 'create']).backup, { mode: 'create', name: null, url: null });
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--backup', 'yes']), /^Error: Invalid --backup value 'yes'; expected create, create:<name>, url:<url>, or off.$/u);
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--backup', 'url:https://user:token@github.com/o/b.git']), /^Error: Invalid --backup URL: /u);
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--backup', 'create:bad name']), /^Error: Invalid --backup repository name 'bad name'/u);
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--secrets', 'plain']), /^Error: Invalid --secrets value 'plain'; expected vault or block.$/u);
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--review', 'maybe']), /^Error: Invalid --review value 'maybe'; expected on or off.$/u);
+  assert.throws(() => parseInstallArguments(['--mode', 'plan', '--auto-hint', 'off', '--auto-hint', 'on']), /^Error: The option --auto-hint is given more than once: --auto-hint$/u);
+  for (const [flag, value] of [['--backup', 'off'], ['--secrets', 'vault'], ['--scheduled-doctor', 'on'], ['--auto-hint', 'on'], ['--review', 'off']]) {
+    assert.throws(() => parseInstallArguments(['--mode', 'verify', flag, value]), new RegExp(`^Error: ${flag} is valid only with --mode plan or apply\\.$`, 'u'));
+  }
   assert.deepEqual(parseInstallArguments(['--mode=plan', '--harness', 'kilo']).harness, 'kilo');
   assert.throws(() => parseInstallArguments(['--mode', 'plan', '--harness', 'claude-code']), /^Error: Invalid --harness value 'claude-code'; expected claude, kilo, or both\.$/u);
   assert.throws(() => parseInstallArguments(['--mode', 'plan', '--language', 'Tur  kish']), /^Error: Invalid --language value 'Tur {2}kish'; /u);
@@ -190,6 +207,11 @@ test('Fresh install Plan requires no harness CLI and warns about an absent or ol
   assert.equal(kiloOnly.exitCode, 0, kiloOnly.output);
   assert.doesNotMatch(kiloOnly.stdout, /Claude Code harness/u);
   assert.match(kiloOnly.stdout, /\nHarnesses: kilo \(Kilo\) \(written to \.brain\/config\.json by Apply\)\nKilo harness: CLI, model catalog, and project configuration checked\n/u);
+  // Brain-review runs only in Claude Code: off by default for Kilo alone, and on is refused.
+  assert.match(kiloOnly.stdout, /\nBrain-review: off\n/u);
+  const kiloReview = installWith(target, 'plan', ['--harness', 'kilo', '--review', 'on']);
+  assert.equal(kiloReview.exitCode, 1);
+  assert.equal(kiloReview.stderr, '--review on needs the Claude Code harness (brain-review runs only in Claude Code); use --harness claude or both, or --review off.\n');
   const old = install(target, 'plan', { FIRSTBRAIN_TEST_CLAUDE_EXE: writeClaudeMock(scratch, { name: 'claude-old.mjs', versionLine: '2.1.276 (Claude Code)' }) });
   assert.equal(old.exitCode, 0, old.output);
   assert.match(old.stdout, /Claude Code CLI 2\.1\.276 is older than the required 2\.1\.277\./u);
@@ -206,6 +228,12 @@ test('Fresh install Plan requires no harness CLI and warns about an absent or ol
     'Reply language: English (written to .brain/config.json by Apply)',
     'Harnesses: claude (Claude Code) (written to .brain/config.json by Apply)',
     'Kilo harness: disabled (not checked; install with --harness kilo or both to enable it)',
+    'Feature choices (written to .brain/config.json by Apply; change them with --backup, --secrets, --scheduled-doctor, --auto-hint, and --review):',
+    'WARNING: Backup skipped: the GitHub CLI (gh) is not installed. Install gh and run gh auth login, or pass --backup url:<url>; the installation continues without a backup.',
+    'Secrets: vault (credentials the user gives are kept as plain text in secrets/; --secrets block refuses them)',
+    'Scheduled doctor: on (daily, read-only; registered by Finalize)',
+    'Auto-hint: on (search.autoContext; at most two matching passages, 2,000 characters, per prompt)',
+    'Brain-review: on (review.enabled; monthly, hourly check registered by Finalize)',
     'Version marker action: Finalize only, after baseline commit',
     'Claude Code harness: Claude Code CLI 2.1.285 meets the minimum 2.1.277.',
     '',
@@ -327,7 +355,7 @@ test('Apply journals destination before injected partial copy and rolls back com
   // A rolled-back journal does not block a new Apply.
   const retry = install(target, 'apply');
   assert.equal(retry.exitCode, 0, retry.output);
-  assert.match(retry.stdout, new RegExp(`^INSTALL APPLY: PASS\\nExternal journal: .+install-${PACKAGE_VERSION.replaceAll('.', '\\.')}\\.json\\nExternal backup root: .+\\nReply language: English\\nHarnesses: claude \\(Claude Code\\)\\nVersion marker: intentionally absent\\n$`, 'u'));
+  assert.match(retry.stdout, new RegExp(`^INSTALL APPLY: PASS\\nExternal journal: .+install-${PACKAGE_VERSION.replaceAll('.', '\\.')}\\.json\\nExternal backup root: .+\\nReply language: English\\nHarnesses: claude \\(Claude Code\\)\\nWARNING: Backup skipped: .+\\nSecrets: vault .+\\nScheduled doctor: on .+\\nAuto-hint: on .+\\nBrain-review: on .+\\nVersion marker: intentionally absent\\n$`, 'u'));
 });
 
 test('An interrupted Apply blocks a new Apply until --recover-previous removes only its recorded paths', () => {
@@ -577,11 +605,17 @@ test('Apply copies payload but withholds version and Git', () => {
   for (const entry of manifest.files.filter((item) => item.installPath && item.installPath !== '.brain/config.json')) {
     assert.equal(sha256(path.join(lifecycleTarget, ...entry.installPath.split('/'))), entry.sha256, entry.installPath);
   }
-  // The configuration is the payload configuration plus the reply language line and both harnesses on.
+  // The configuration is the payload configuration plus the reply language line, both harnesses on,
+  // and the default feature choices (the backup is skipped: the test GitHub CLI is not installed).
   const payloadConfig = fs.readFileSync(path.join(release, 'release', 'payload', '.brain', 'config.json'), 'utf8');
   assert.equal(fs.readFileSync(path.join(lifecycleTarget, '.brain', 'config.json'), 'utf8'),
-    payloadConfig.replace('"brainVersion": "1.0.0",\n', '"brainVersion": "1.0.0",\n  "language": "English",\n').replace('"kilo": {\n      "enabled": false', '"kilo": {\n      "enabled": true'));
-  assert.equal(listFiles(lifecycleTarget).length, manifest.files.filter((entry) => entry.installPath).length + 1, 'Apply copied files outside the payload.');
+    payloadConfig.replace(`"brainVersion": "${PACKAGE_VERSION}",\n`, `"brainVersion": "${PACKAGE_VERSION}",\n  "language": "English",\n`).replace('"kilo": {\n      "enabled": false', '"kilo": {\n      "enabled": true')
+      .replace(/\n\}\n$/u, ',\n  "secrets": {\n    "mode": "vault"\n  },\n  "search": {\n    "autoContext": true\n  },\n  "review": {\n    "enabled": true\n  }\n}\n'));
+  // Besides the payload: the installed manifest and the feature-offer record (ignored by Git).
+  assert.equal(listFiles(lifecycleTarget).length, manifest.files.filter((entry) => entry.installPath).length + 2, 'Apply copied files outside the payload.');
+  const offer = readJson(lifecycleTarget, '.brain/runtime/state/feature-offer.json');
+  assert.deepEqual([offer.schemaVersion, offer.status, offer.version], [1, 'chosen-at-install', PACKAGE_VERSION]);
+  assert.deepEqual(offer.choices, { backup: false, backupRepository: null, secrets: 'vault', scheduledDoctor: true, autoHint: true, review: true });
   const config = readJson(lifecycleTarget, '.brain/config.json');
   assert.equal(config.brainVersion, PACKAGE_VERSION);
   assert.equal(config.language, 'English');
@@ -592,8 +626,10 @@ test('Apply copies payload but withholds version and Git', () => {
   assert.ok(fs.statSync(baseEnv.FIRSTBRAIN_TRANSACTION_ROOT).isDirectory());
   assert.ok(fs.statSync(baseEnv.FIRSTBRAIN_BACKUP_ROOT).isDirectory());
   const journal = JSON.parse(fs.readFileSync(/External journal: (.+)\n/u.exec(result.stdout)[1], 'utf8'));
-  assert.deepEqual(Object.keys(journal), ['schemaVersion', 'package', 'version', 'operation', 'target', 'status', 'startedUtc', 'updatedUtc', 'backupRoot', 'createdFiles', 'createdDirectories', 'language', 'harness']);
+  assert.deepEqual(Object.keys(journal), ['schemaVersion', 'package', 'version', 'operation', 'target', 'status', 'startedUtc', 'updatedUtc', 'backupRoot', 'createdFiles', 'createdDirectories', 'language', 'harness', 'choices']);
   assert.deepEqual([journal.package, journal.language, journal.harness], ['firstbrain', 'English', 'both']);
+  assert.deepEqual(journal.choices, { backup: 'skipped', backupRepository: null, secrets: 'vault', scheduledDoctor: true, autoHint: true, review: true });
+  assert.equal(journal.createdFiles.at(-2), '.brain/runtime/state/feature-offer.json');
   assert.equal(journal.status, 'Applied');
   assert.equal(journal.operation, 'install');
   assert.equal(journal.createdFiles.at(-1), '.brain/managed/installed-manifest.json');
@@ -617,7 +653,7 @@ test('Finalize creates local baseline and writes version last', () => {
   const result = install(lifecycleTarget, 'finalize');
   assert.equal(result.exitCode, 0, result.output);
   const head = git(lifecycleTarget, ['rev-parse', 'HEAD']).stdout.trim();
-  assert.equal(result.stdout, `INSTALL FINALIZE: PASS\nBaseline commit: ${head}\nGit remotes: 0\nVersion marker: ${PACKAGE_VERSION} (final target write)\n`);
+  assert.match(result.stdout, new RegExp(`^INSTALL FINALIZE: PASS\\nBaseline commit: ${head}\\nGit remotes: 0\\nVersion marker: ${PACKAGE_VERSION.replaceAll('.', '\\.')} \\(final target write\\)\\nScheduled doctor: registered \\(task=.+ daily=09:00\\)\\nBrain-review schedule: registered \\(task=.+ hourly\\)\\n$`, 'u'));
   const marker = path.join(lifecycleTarget, '.firstbrain-version');
   assert.equal(fs.readFileSync(marker, 'utf8'), `${PACKAGE_VERSION}\n`);
   const markerTime = fs.statSync(marker).mtimeMs;
@@ -804,4 +840,142 @@ test('A default installation enables only Claude Code, needs no Kilo CLI, and wr
   // A configuration edited to another harness selection or reply language is still accepted.
   updateConfig(target, (value) => { value.language = 'English'; });
   assert.equal(install(target, 'verify', noKilo).exitCode, 0);
+});
+
+// --- Feature choices: the GitHub backup, the schedules, and every feature turned off ---
+
+function schedulerLog(name) {
+  const file = path.join(scratch, `${name}-scheduler.log`);
+  fs.writeFileSync(file, '');
+  return file;
+}
+
+function schedulerEntries(file) {
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function ghCalls(gh) {
+  return fs.existsSync(gh.log) ? fs.readFileSync(gh.log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+}
+
+test('The default installation creates a private GitHub backup with gh and registers both schedules', () => {
+  const target = newTarget('gh-create');
+  const repository = `octo-user/${path.basename(target)}-backup`;
+  const gh = writeGhMock(scratch, {}, { name: 'gh-create.mjs' });
+  const log = schedulerLog('gh-create');
+  const extra = { FIRSTBRAIN_TEST_GH_EXE: gh.file, FIRSTBRAIN_TEST_SCHEDULER_LOG: log };
+  const plan = install(target, 'plan', extra);
+  assert.equal(plan.exitCode, 0, plan.output);
+  assert.ok(plan.stdout.includes(`\nBackup: on; Apply creates the private GitHub repository ${repository} with gh as git.backup (remote "backup"); the daily checkpoint pushes to it\n`), plan.stdout);
+  assert.ok(!ghCalls(gh).some((args) => args[1] === 'create'), 'Plan created a repository.');
+  assert.deepEqual(entries(target), []);
+  const apply = install(target, 'apply', extra);
+  assert.equal(apply.exitCode, 0, apply.output);
+  assert.match(apply.stdout, new RegExp(`\\nBackup: on \\(created the private GitHub repository ${repository}, remote "backup"\\); the first daily checkpoint adds the remote and pushes\\.`, 'u'));
+  const creates = ghCalls(gh).filter((args) => args[0] === 'repo' && args[1] === 'create');
+  assert.equal(creates.length, 1);
+  assert.deepEqual(creates[0].slice(0, 4), ['repo', 'create', repository, '--private']);
+  const config = readJson(target, '.brain/config.json');
+  assert.deepEqual(config.git.backup, { enabled: true, remote: 'backup', url: `https://github.com/${repository}.git`, pushAfterCheckpoint: true });
+  assert.deepEqual([config.secrets, config.search, config.review], [{ mode: 'vault' }, { autoContext: true }, { enabled: true }]);
+  assert.equal(readJson(target, '.brain/runtime/state/feature-offer.json').choices.backup, true);
+  assert.equal(install(target, 'verify', extra).exitCode, 0);
+  const finalize = install(target, 'finalize', extra);
+  assert.equal(finalize.exitCode, 0, finalize.output);
+  assert.match(finalize.stdout, /\nGit remotes: 0\n.*\nBackup remote: "backup" from git\.backup; the first daily checkpoint adds it and pushes\nScheduled doctor: registered \(task=.+ daily=09:00\)\nBrain-review schedule: registered \(task=.+ hourly\)\n$/u);
+  assert.equal(git(target, ['remote']).stdout.trim(), '', 'Finalize added a remote; only the checkpoint does.');
+  assert.deepEqual(schedulerEntries(log).map((entry) => [entry.action, entry.platform]), [['register', process.platform], ['register', process.platform]]);
+  assert.match(schedulerEntries(log)[0].taskName, /doctor/u);
+  assert.match(schedulerEntries(log)[1].taskName, /review/u);
+  // The vault doctor reports the private repository, and a public one as a warning only.
+  writePluginHealth(target);
+  const doctorScript = path.join(target, '.brain', 'managed', 'scripts', 'brain-doctor.mjs');
+  const privateRow = runScript(target, doctorScript, ['--mode', 'verify', '--harness', 'claude-code'], extra);
+  assert.equal(privateRow.exitCode, 0, privateRow.output);
+  assert.match(privateRow.stdout, new RegExp(`\\nBackup repository visibility +PASS +The backup repository ${repository} is private\\.`, 'u'));
+  const state = JSON.parse(fs.readFileSync(gh.statePath, 'utf8'));
+  state.repos[repository].visibility = 'PUBLIC';
+  fs.writeFileSync(gh.statePath, JSON.stringify(state));
+  const publicRow = runScript(target, doctorScript, ['--mode', 'verify', '--harness', 'claude-code'], extra);
+  assert.equal(publicRow.exitCode, 0, publicRow.output);
+  assert.match(publicRow.stdout, new RegExp(`\\nBackup repository visibility +WARN +The backup repository ${repository} is PUBLIC`, 'u'));
+  assert.match(publicRow.stdout, /\nVERDICT: HEALTHY\n$/u);
+});
+
+test('The backup reuses a private repository, uses the SSH URL gh is set up for, and skips a public one', () => {
+  const reuse = newTarget('gh-reuse');
+  const gh = writeGhMock(scratch, { protocol: 'ssh', repos: { 'octo-user/my-brain': { visibility: 'PRIVATE' }, 'octo-user/open-brain': { visibility: 'PUBLIC' } } }, { name: 'gh-reuse.mjs' });
+  const extra = { FIRSTBRAIN_TEST_GH_EXE: gh.file };
+  const plan = installWith(reuse, 'plan', ['--backup', 'create:my-brain'], extra);
+  assert.match(plan.stdout, /\nBackup: on; reuse the existing private GitHub repository octo-user\/my-brain as git\.backup/u);
+  const apply = installWith(reuse, 'apply', ['--backup', 'create:my-brain'], extra);
+  assert.equal(apply.exitCode, 0, apply.output);
+  assert.match(apply.stdout, /\nBackup: on \(reused the private GitHub repository octo-user\/my-brain, remote "backup"\)/u);
+  assert.equal(readJson(reuse, '.brain/config.json').git.backup.url, 'git@github.com:octo-user/my-brain.git');
+  assert.ok(!ghCalls(gh).some((args) => args[1] === 'create'), 'An existing repository was created again.');
+
+  for (const [name, option] of [['gh-public-create', 'create:open-brain'], ['gh-public-url', 'url:https://github.com/octo-user/open-brain.git']]) {
+    const target = newTarget(name);
+    const result = installWith(target, 'apply', ['--backup', option], extra);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.match(result.stdout, /\nWARNING: Backup skipped: the (?:supplied )?GitHub repository octo-user\/open-brain (?:already exists and )?is public/u);
+    assert.equal(readJson(target, '.brain/config.json').git.backup, undefined);
+  }
+});
+
+test('Without a logged-in gh, or when gh repo create fails, the backup is skipped and the installation still succeeds', () => {
+  for (const [name, state, warning] of [
+    ['gh-logged-out', { authenticated: false }, /\nWARNING: Backup skipped: gh is not logged in to github\.com \(run gh auth login\)\. /u],
+    ['gh-create-fails', { failCreate: true }, /\nWARNING: Backup skipped: gh repo create failed: HTTP 422: name already exists on this account\. /u],
+  ]) {
+    const target = newTarget(name);
+    const gh = writeGhMock(scratch, state, { name: `${name}.mjs` });
+    const extra = { FIRSTBRAIN_TEST_GH_EXE: gh.file };
+    for (const mode of ['plan', 'apply', 'verify', 'finalize']) {
+      const result = install(target, mode, extra);
+      assert.equal(result.exitCode, 0, `${mode} failed: ${result.output}`);
+      if (mode === 'apply') assert.match(result.stdout, warning);
+    }
+    assert.equal(readJson(target, '.brain/config.json').git.backup, undefined);
+    assert.equal(readJson(target, '.brain/runtime/state/feature-offer.json').choices.backup, false);
+  }
+});
+
+test('Every feature can be turned off, and a supplied URL becomes git.backup without gh', () => {
+  const target = newTarget('all-off');
+  const log = schedulerLog('all-off');
+  const gh = writeGhMock(scratch, {}, { name: 'gh-all-off.mjs' });
+  const extra = { FIRSTBRAIN_TEST_GH_EXE: gh.file, FIRSTBRAIN_TEST_SCHEDULER_LOG: log };
+  const off = ['--backup', 'off', '--secrets', 'block', '--scheduled-doctor', 'off', '--auto-hint', 'off', '--review', 'off'];
+  const plan = installWith(target, 'plan', off, extra);
+  assert.match(plan.stdout, /\nBackup: off \(--backup off; set git\.backup in \.brain\/config\.json later to enable it\)\nSecrets: block \(credential material is refused in every persisted text\)\nScheduled doctor: off\nAuto-hint: off \(search\.autoContext\)\nBrain-review: off\n/u);
+  assert.equal(installWith(target, 'apply', off, extra).exitCode, 0);
+  const config = readJson(target, '.brain/config.json');
+  assert.equal(config.git.backup, undefined);
+  assert.deepEqual([config.secrets, config.search, config.review], [{ mode: 'block' }, { autoContext: false }, { enabled: false }]);
+  assert.equal(install(target, 'verify', extra).exitCode, 0);
+  const finalize = install(target, 'finalize', extra);
+  assert.equal(finalize.exitCode, 0, finalize.output);
+  assert.match(finalize.stdout, /\nScheduled doctor: off\nBrain-review schedule: off\n$/u);
+  assert.deepEqual(schedulerEntries(log), []);
+  assert.deepEqual(ghCalls(gh), [], 'gh was called although the backup is off.');
+
+  const url = newTarget('backup-url');
+  const bare = path.join(scratch, 'backup-url.git');
+  git(scratch, ['init', '-q', '--bare', bare]);
+  const apply = installWith(url, 'apply', ['--backup', `url:${bare}`], { FIRSTBRAIN_TEST_GH_EXE: gh.file });
+  assert.equal(apply.exitCode, 0, apply.output);
+  assert.match(apply.stdout, /\nBackup: on \(the supplied repository URL, remote "backup"\); the first daily checkpoint adds the remote and pushes\n/u);
+  assert.deepEqual(readJson(url, '.brain/config.json').git.backup, { enabled: true, remote: 'backup', url: bare, pushAfterCheckpoint: true });
+  assert.doesNotMatch(apply.output, new RegExp(bare.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&'), 'u'), 'Apply printed the backup URL.');
+});
+
+test('A failed schedule registration is a warning with the manual command, and Finalize still passes', () => {
+  const target = applyAndVerify('schedule-fails');
+  // A scheduler log in a missing directory makes the simulated registration fail.
+  const result = install(target, 'finalize', { FIRSTBRAIN_TEST_SCHEDULER_LOG: path.join(scratch, 'missing-directory', 'scheduler.log') });
+  assert.equal(result.exitCode, 0, result.output);
+  assert.match(result.stdout, /\nWARNING: Scheduled doctor not registered: .+\. Register it later from the vault root: node \.brain\/managed\/scripts\/brain-doctor\.mjs --mode register-schedule\n/u);
+  assert.match(result.stdout, /\nWARNING: Brain-review schedule not registered: .+\. Register it later from the vault root: node \.brain\/runtime\/claude\/brain-claude\.mjs review register-schedule\n$/u);
+  assert.equal(fs.readFileSync(path.join(target, '.firstbrain-version'), 'utf8'), `${PACKAGE_VERSION}\n`);
 });

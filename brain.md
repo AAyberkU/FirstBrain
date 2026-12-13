@@ -19,8 +19,12 @@ Claude Code by default; Kilo is enabled only when the user asks for it (see "Har
    any other non-empty target is a hard stop for fresh installation.
 5. Do not create or copy `.firstbrain-version` during apply. The installer must create the local Git
    baseline and write the version marker as the final target filesystem write.
-6. Do not configure a Git remote, push, enable cloud sync, install Obsidian, request an API key,
-   install dependencies, or import raw conversation history.
+6. Do not configure a Git remote or push by hand. The only remote is the backup repository the
+   installer writes to `git.backup` when the user agrees (`--backup`, see "Feature questions"):
+   Apply creates it with the GitHub CLI only as a PRIVATE repository, or takes the URL the user
+   gives, and the daily checkpoint adds the remote and pushes. Never make a repository public. Do
+   not enable cloud sync, install Obsidian or the GitHub CLI, request an API key, install
+   dependencies, or import raw conversation history.
 7. Require Kilo only when the installation enables it (`--harness kilo` or `--harness both`): then
    require a working Kilo CLI (7.8.1 is the tested version; another version is only a warning), both
    configured GPT model IDs, managed `share:"disabled"`, `snapshot:false`, `lsp:true`, and
@@ -35,20 +39,65 @@ Claude Code by default; Kilo is enabled only when the user asks for it (see "Har
    children without `.git` belong to Brain root Git and are eligible only for explicit manual
    checkpoints. Brain automation must never generate project content under `workspace/`.
 
+## Feature questions (ask before Apply)
+
+Five features are on by default. Before Apply, ask the user these five questions in one message,
+numbered, each with its line of benefit and risk as written here, and say that the default for every
+one is yes (an answer such as "defaults" or "yes to all" accepts all five). Then pass the matching
+options to both the plan and the apply command. Ask once; the choices are recorded at install.
+
+1. **Backup to a private GitHub repository?** (default yes) A private GitHub copy of the brain is
+   pushed after the daily checkpoint, so it survives a lost or broken disk. It needs the GitHub CLI
+   (`gh`, installed and logged in) or a repository URL you give. Risk: if the repository is ever made
+   public, the whole brain (and, with the secrets vault, the credentials) is exposed.
+   Yes: `--backup create` (or `--backup create:<name>` for a chosen repository name, or
+   `--backup url:<url>` for a repository the user names). No: `--backup off`.
+2. **Keep credentials in the vault (secrets vault)?** (default yes) It speeds work up considerably:
+   the agent finds the passwords, tokens, and keys you gave it in `secrets/` without asking you
+   again. Risk: they are stored as plain text on disk and in the backup repository, which is a
+   security weakness, and a credential stays in Git history even after it is deleted.
+   Yes: `--secrets vault`. No: `--secrets block` (credentials are refused instead).
+3. **Run a daily scheduled doctor?** (default yes) A read-only health check runs once a day and
+   reports problems at the next session start; its cost is near zero (no model call).
+   Yes: `--scheduled-doctor on`. No: `--scheduled-doctor off`.
+4. **Add matching notes to prompts (auto-hint)?** (default yes) Each prompt gets at most about 2,000
+   characters of matching notes, so the agent sees relevant past work without searching; the cost is
+   near zero. Yes: `--auto-hint on`. No: `--auto-hint off`.
+5. **Run the monthly brain-review?** (default yes) It keeps the brain clean and current: once a
+   month a model closes finished threads, merges stale notes, and updates rules and profile, and
+   every run can be undone with one command. Risk: it spends tokens (about 1.5M per monthly run on a
+   large vault, a bigger share of a smaller plan) and edits threads, notes, rules, and profile on its
+   own. Yes: `--review on`. No: `--review off`. It needs Claude Code; with `--harness kilo` pass
+   `--review off`.
+
+Plan prints what each choice will do. When the user wants the backup but Plan warns that `gh` is
+missing or not logged in, tell the user: they can log in to `gh` and rerun Plan, give a repository
+URL (`--backup url:<url>`), or go on without a backup (Apply then skips it with the same warning;
+the installation still succeeds). Do not install `gh` unasked. Finalize registers the scheduled
+doctor and the brain-review check with the operating system's scheduler; a registration it could not
+complete is a warning with the command to run later, not a failure.
+
+An upgrade of an existing vault never asks these questions and never changes its configuration;
+the first Claude Code session after the upgrade offers the features that are off there, once.
+
 ## Execute
 
 The user's request to follow this file is authorization to run the release's explicit installation
-stages. Run them with Node.js 20.11 or later and preserve each stage's output.
+stages, with the feature options the user chose. Run them with Node.js 20.11 or later and preserve
+each stage's output.
 
 From the intended target directory, with `<RELEASE>` replaced by the absolute path to the built
 release outside this directory, run:
 
 ```sh
-node "<RELEASE>/scripts/install.mjs" --mode plan
-node "<RELEASE>/scripts/install.mjs" --mode apply
+node "<RELEASE>/scripts/install.mjs" --mode plan  <feature options>
+node "<RELEASE>/scripts/install.mjs" --mode apply <feature options>
 node "<RELEASE>/scripts/install.mjs" --mode verify
 node "<RELEASE>/scripts/install.mjs" --mode finalize
 ```
+
+`<feature options>` stands for the options of the user's answers (see "Feature questions"), the
+same in both commands; with every default accepted they can be omitted.
 
 To set the main agent's reply language, add `--language <name>` (for example `--language Turkish`)
 to the plan and apply commands; Apply writes it to `.brain/config.json` as `language`, and writes
@@ -81,8 +130,9 @@ node .brain/managed/scripts/brain-doctor.mjs --mode verify
 ```
 
 Report the resolved target path, package version, release manifest result, plugin digest result,
-enabled harnesses, reply language, Git baseline commit, remote count, version marker, Claude Code
-status, doctor result, and recall check result. A missing plugin is a release blocker, not an optional
+enabled harnesses, reply language, the five feature choices and what Apply and Finalize reported for
+them (backup created, reused, supplied, skipped, or off; schedule registrations), Git baseline
+commit, remote count, version marker, Claude Code status, doctor result, and recall check result. A missing plugin is a release blocker, not an optional
 warning.
 
 ## Recall check (before you report success)

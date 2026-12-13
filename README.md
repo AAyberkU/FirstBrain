@@ -131,11 +131,26 @@ node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode verify
 node "$HOME/firstbrain-build/firstbrain-1.0.0/scripts/install.mjs" --mode finalize   # git init, baseline commit, version marker
 ```
 
-Plan and Apply accept two options:
+Plan and Apply accept these options:
 
 - `--harness claude|kilo|both` selects the enabled harnesses (default `claude`).
 - `--language <name>` sets the agent's reply language (default `English`), for example
   `--language Turkish`.
+- Five features are on by default in a new installation, and each can be turned off (Plan lists
+  what each choice will do; [`brain.md`](brain.md) has the installing agent ask you first):
+  - `--backup create|create:<name>|url:<url>|off`: a private GitHub backup repository, created
+    with the GitHub CLI (`gh`, installed and logged in) or given as a URL, pushed after the daily
+    checkpoint. Without `gh` or a URL the backup is skipped with a warning.
+  - `--secrets vault|block`: keep credentials you give in `secrets/` (plain text, also in the
+    backup and in Git history) or refuse them.
+  - `--scheduled-doctor on|off`: a daily read-only health check, registered with Task Scheduler,
+    launchd, or cron.
+  - `--auto-hint on|off`: add up to 2,000 characters of matching notes to a prompt.
+  - `--review on|off`: the monthly brain-review and its hourly scheduled check (Claude Code only).
+
+An upgrade never changes an existing vault's configuration. Instead, the first Claude Code session
+after an upgrade to 1.1.0 or later lists the features that are off there, once, and the agent offers
+them.
 
 Then start your first session in the vault:
 
@@ -177,8 +192,8 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   compiled knowledge, threads, and project notes with a prebuilt keyword index (BM25 with case and
   diacritic folding, light English and Turkish stemming, and typo tolerance; no model, no embeddings,
   about 0.1 s). The compile writes English and reply-language keywords into each note, and
-  `brain-claude.mjs keywords` backfills older notes. An optional `UserPromptSubmit` hook
-  (`search.autoContext`, off by default) adds up to two matching passages to a prompt, labelled as
+  `brain-claude.mjs keywords` backfills older notes. The auto-hint, a `UserPromptSubmit` hook
+  (`search.autoContext`, on in new installations), adds up to two matching passages to a prompt, labelled as
   data; `brain-claude.mjs search-report` shows how often they were opened or cited.
 - **Threads**: open work tracked by stable IDs with explicit open, update, and resolve operations.
   The summarizer sees every active thread ID, so it updates existing work instead of duplicating it.
@@ -186,19 +201,22 @@ settings). [`brain.md`](brain.md) is a one-prompt install guide written for a co
   require the note's exact current bytes, keep source provenance, and keep titles unique. Person
   notes get one generated block each.
 - **Local Git**: a baseline commit at install time, one automatic checkpoint per day limited to
-  generated paths, manual checkpoints on request, and no remote unless you configure an optional
-  private backup remote.
+  generated paths, manual checkpoints on request, and no remote except one private backup remote
+  (a new installation creates it on GitHub with `gh` or takes your URL), pushed after each
+  checkpoint. Doctor warns when the GitHub backup repository is public.
 - **Slash commands**: `/brain-capture`, `/brain-remember`, `/brain-status`, `/brain-doctor`,
   `/brain-compile`, and `/brain-checkpoint`. Compile never touches Git; checkpoint never calls a
   model.
 - **Doctor**: a read-only health check of hashes, configuration, ledgers, markers, adapter health,
   compile freshness, and Git policy, plus warning-only maintenance rows (rules file size, broken
   instruction links, old inbox notes, unreadable notes, session logs about to expire unsummarized).
-  An optional daily scheduled run shows one notice at the next session start when something is
-  wrong, repeats it weekly while it lasts, and reports the recovery.
-- **Privacy defaults**: raw transcripts are never copied into the vault, and credential-shaped text
-  in model output blocks persistence (or is redacted when you opt in to a local secrets folder).
-- **Monthly brain-review** (optional, Claude Code): a model reads the daily summaries since the last
+  A daily scheduled run (registered at install) shows one notice at the next session start when
+  something is wrong, repeats it weekly while it lasts, and reports the recovery.
+- **Privacy defaults**: raw transcripts are never copied into the vault. Credentials you give are
+  kept in a local `secrets/` folder (the secrets vault, on in new installations) and redacted from
+  generated memory; with the secrets vault off, credential-shaped text in model output blocks
+  persistence.
+- **Monthly brain-review** (Claude Code; on in new installations): a model reads the daily summaries since the last
   review, threads, rules, profile, every compiled note, projects, people, decisions, goals, inbox,
   read-only Git history of the workspace repositories, and (for rule candidates only) your own
   messages, and proposes fixes; a second model call tries to refute each proposal, and only the
@@ -250,11 +268,12 @@ Version **1.0.0**, the first public release.
 
 FirstBrain does not:
 
-- sync to a cloud service, run a server, or push anywhere except an optional backup remote you
-  configure;
+- sync to a cloud service, run a server, or push anywhere except the private backup remote chosen
+  at install (or configured later);
 - use embeddings, a vector index, or semantic search: retrieval is bounded injection, a local
   keyword index, and the agent reading and searching files;
-- store raw transcripts, hidden reasoning, or (by default) credentials;
+- store raw transcripts or hidden reasoning, or credentials outside `secrets/` (and there only
+  while the secrets vault is on);
 - ask for an API key: model calls (`sonnet` for summaries, `opus` for the daily compile and the
   optional monthly review by default) use your Claude Code login and count against your plan's
   usage;

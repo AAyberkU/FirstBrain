@@ -38,7 +38,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs, { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { EOL } from 'node:os';
+import fsPromises from 'node:fs/promises';
+import { EOL, homedir } from 'node:os';
 import path from 'node:path';
 
 // firstbrain:compat-shared:begin
@@ -1124,4 +1125,152 @@ export function cultureCompare(left, right) {
 
 export function escapeRegExp(value) {
   return String(value).replace(/[\\^$.*+?()[\]{}|/]/gu, '\\$&');
+}
+
+// --- OS schedules ------------------------------------------------------------------------------------
+// Registers and removes the per-user OS scheduler entries of a vault (the daily scheduled doctor and
+// the hourly brain-review check). Shared by brain-doctor.mjs, the Claude Code adapter, and the
+// installer's Finalize. A definition (scheduleDefinition in brain-doctor.mjs, reviewScheduleDefinition
+// in claude/adapter.mjs) carries what each platform needs:
+// - Windows: `register` and `unregister` PowerShell scripts for Task Scheduler (no elevation).
+// - macOS: `label` and `plist`; the agent is written to ~/Library/LaunchAgents/<label>.plist and
+//   loaded with `launchctl bootstrap gui/<uid>` (an older copy is booted out first).
+// - Linux and other POSIX systems: `taskName` and `cronLine`; the user's crontab gets the line with a
+//   trailing `# <taskName>` marker, replacing an earlier line with the same marker, and removal deletes
+//   only the marked lines.
+// Every command runs without a shell through an injectable runner `(file, args, { input }) =>
+// { code, stdout, stderr, error }`. When FIRSTBRAIN_TEST_SCHEDULER_LOG names a file and no runner is
+// injected, nothing touches the OS scheduler or the home folder: each request is appended to that file
+// as one JSON line and reported as done (the test suites set it for every installer run).
+export const SCHEDULER_LOG_ENV = 'FIRSTBRAIN_TEST_SCHEDULER_LOG';
+const COMMAND_TIMEOUT_MS = 120_000;
+
+/** XML text escaping for launchd property lists. */
+export function xmlEscape(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+/** cron treats an unescaped % as a newline; escape it in the command part of a crontab line. */
+export function cronEscape(command) {
+  return String(command).replaceAll('%', '\\%');
+}
+
+/** Runs `file` with `args` (no shell), writing `input` to stdin when given. Never rejects. */
+export function runSchedulerCommand(file, args, { input, timeoutMs = COMMAND_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ code: null, stdout: '', stderr: '', error });
+      return;
+    }
+    const stdout = [];
+    const stderr = [];
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ code: null, stdout: '', stderr: '', error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) });
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => stdout.push(chunk));
+    child.stderr.on('data', (chunk) => stderr.push(chunk));
+    child.on('error', (error) => finish({ code: null, stdout: '', stderr: '', error }));
+    child.on('close', (code) => finish({ code, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(input === undefined ? undefined : String(input));
+  });
+}
+
+function firstLine(text) {
+  return String(text ?? '').split(/\r?\n/u).map((line) => line.trim()).find(Boolean) ?? '';
+}
+
+function commandFailure(name, result) {
+  if (result.error?.code === 'ENOENT') return `${name} is not available on this computer`;
+  if (result.error) return `${name} failed: ${firstLine(result.error.message)}`;
+  return `${name} failed: ${firstLine(result.stderr) || firstLine(result.stdout) || `exit ${result.code}`}`;
+}
+
+function cronMarker(taskName) {
+  return `# ${taskName}`;
+}
+
+async function applyWindows(definition, unregister, runner) {
+  const script = unregister ? definition.unregister : definition.register;
+  const result = await runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
+  if (result.code !== 0) return { ok: false, detail: commandFailure('PowerShell', result) };
+  return { ok: true, action: unregister ? 'removed' : 'registered' };
+}
+
+async function applyLaunchd(definition, unregister, runner, homeDir, uid) {
+  const plistPath = path.join(homeDir, 'Library', 'LaunchAgents', `${definition.label}.plist`);
+  const domain = `gui/${uid}`;
+  if (unregister) {
+    await runner('launchctl', ['bootout', domain, plistPath]);
+    await fsPromises.rm(plistPath, { force: true });
+    return { ok: true, action: 'removed', path: plistPath };
+  }
+  await fsPromises.mkdir(path.dirname(plistPath), { recursive: true });
+  await fsPromises.writeFile(plistPath, `${definition.plist}\n`, 'utf8');
+  // An agent loaded earlier from the same file is replaced; "not loaded" is the normal answer here.
+  await runner('launchctl', ['bootout', domain, plistPath]);
+  const result = await runner('launchctl', ['bootstrap', domain, plistPath]);
+  if (result.code !== 0) return { ok: false, detail: commandFailure('launchctl bootstrap', result), path: plistPath };
+  return { ok: true, action: 'registered', path: plistPath };
+}
+
+async function applyCron(definition, unregister, runner) {
+  const listed = await runner('crontab', ['-l']);
+  let current = '';
+  if (listed.code === 0) current = listed.stdout;
+  else if (listed.error || !/no crontab/iu.test(`${listed.stderr}${listed.stdout}`)) return { ok: false, detail: commandFailure('crontab -l', listed) };
+  const marker = cronMarker(definition.taskName);
+  const lines = current.split(/\r?\n/u);
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const kept = lines.filter((line) => !line.trimEnd().endsWith(marker));
+  if (unregister && kept.length === lines.length) return { ok: true, action: 'not-registered' };
+  if (!unregister) kept.push(`${definition.cronLine} ${marker}`);
+  const written = await runner('crontab', ['-'], { input: kept.length > 0 ? `${kept.join('\n')}\n` : '' });
+  if (written.code !== 0) return { ok: false, detail: commandFailure('crontab', written) };
+  return { ok: true, action: unregister ? 'removed' : 'registered' };
+}
+
+/**
+ * Registers (or with `unregister: true` removes) the scheduler entry of `definition`. Resolves
+ * `{ ok, action, detail }`: action `registered`, `removed`, or `not-registered` (nothing to remove);
+ * `detail` is a one-line reason when `ok` is false. Never prints and never rejects for a failed command.
+ */
+export async function applySchedule(definition, { unregister = false, runner, homeDir = homedir(), uid, env = process.env } = {}) {
+  const platform = definition.platform;
+  const run = runner ?? runSchedulerCommand;
+  try {
+    if (runner === undefined && typeof env?.[SCHEDULER_LOG_ENV] === 'string' && env[SCHEDULER_LOG_ENV] !== '') {
+      await fsPromises.appendFile(env[SCHEDULER_LOG_ENV], `${JSON.stringify({ action: unregister ? 'unregister' : 'register', platform, taskName: definition.taskName })}\n`, 'utf8');
+      return { ok: true, action: unregister ? 'removed' : 'registered', simulated: true };
+    }
+    if (platform === 'win32') return await applyWindows(definition, unregister, run);
+    if (platform === 'darwin') {
+      const user = uid ?? (typeof process.getuid === 'function' ? process.getuid() : 501);
+      return await applyLaunchd(definition, unregister, run, homeDir, user);
+    }
+    return await applyCron(definition, unregister, run);
+  } catch (error) {
+    return { ok: false, detail: firstLine(error?.message) || 'unknown error' };
+  }
+}
+
+/** The text a dry run prints: the PowerShell script, the property list, or the crontab line. */
+export function scheduleDryRunText(definition, { unregister = false, homeDir = homedir() } = {}) {
+  if (definition.platform === 'win32') return unregister ? definition.unregister : definition.register;
+  if (definition.platform === 'darwin') {
+    const plistPath = path.join(homeDir, 'Library', 'LaunchAgents', `${definition.label}.plist`);
+    return unregister ? `launchctl bootout gui/<uid> ${plistPath} && rm ${plistPath}` : `${plistPath}:\n${definition.plist}`;
+  }
+  return unregister ? `crontab: remove the lines ending with ${cronMarker(definition.taskName)}` : `crontab: ${definition.cronLine} ${cronMarker(definition.taskName)}`;
 }

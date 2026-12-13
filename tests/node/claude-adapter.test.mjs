@@ -378,6 +378,27 @@ test('SessionStart replaces a health record of an earlier version or of the pre-
   assert.equal((await health(root)).status, 'degraded');
 });
 
+test('the first SessionStart after an upgrade from a release before 1.1.0 offers the features that are off, once', async () => {
+  const { root, sessions } = await createVault();
+  const sourcePath = await writeSession(sessions, 'session-eeee-0012', [user('u1', 'Hello.')]);
+  const start = async () => JSON.parse(await handleHook(root, { session_id: 'session-eeee-0012', transcript_path: sourcePath, hook_event_name: 'SessionStart' }, { spawnWorker: () => {}, adapterVersion: '1.1.0' }));
+  const offerPath = path.join(root, '.brain', 'runtime', 'state', 'feature-offer.json');
+  // No earlier health record (a fresh vault): no offer and no record.
+  const fresh = await start();
+  assert.doesNotMatch(fresh.hookSpecificOutput.additionalContext, /Feature offer/u);
+  await assert.rejects(readFile(offerPath, 'utf8'), { code: 'ENOENT' });
+  // A health record written by 1.0.0: this start is the first one after the upgrade.
+  const healthPath = path.join(root, '.brain', 'runtime', 'state', 'claude-health.json');
+  await writeFile(healthPath, JSON.stringify({ schemaVersion: 1, adapter: 'firstbrain-claude', version: '1.0.0', status: 'healthy', code: 'READY', stage: 'session-start', updatedAt: '2026-12-01T00:00:00.000Z', lastFailure: null }));
+  const upgraded = await start();
+  assert.match(upgraded.hookSpecificOutput.additionalContext, /\n## Brain notices\nFeature offer \(shown once\): since 1\.1\.0 FirstBrain turns these features on for new installs/u);
+  assert.match(upgraded.systemMessage, /the agent will offer them once\./u);
+  assert.equal(JSON.parse(await readFile(offerPath, 'utf8')).status, 'shown');
+  // Shown once: a later start, even with the earlier health record back, offers nothing.
+  await writeFile(healthPath, JSON.stringify({ schemaVersion: 1, adapter: 'firstbrain-claude', version: '1.0.0', status: 'healthy', code: 'READY', stage: 'session-start', updatedAt: '2026-12-01T00:00:00.000Z', lastFailure: null }));
+  assert.doesNotMatch((await start()).hookSpecificOutput.additionalContext, /Feature offer/u);
+});
+
 test('SessionStart injects whole recent sessions within 4,000 characters and keeps room for threads in 9,000', async () => {
   const { root, sessions } = await createVault();
   const sourcePath = await writeSession(sessions, 'session-eeee-0009', [user('u1', 'Hello.')]);

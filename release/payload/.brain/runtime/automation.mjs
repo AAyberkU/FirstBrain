@@ -1688,6 +1688,100 @@ async function reviewNoticeLine(ctx, claim) {
   return `brain-review run ${String(current.runId).slice(0, 32)} was interrupted during ${current.status}; nothing was applied unless it had reached apply. It resumes at the next scheduled check inside its window, or now with: node .brain/runtime/claude/brain-claude.mjs review run`;
 }
 
+// --- One-time feature offer ------------------------------------------------------------------------
+// Since 1.1.0 a fresh installation turns five features on by default (the private backup remote, the
+// secrets vault, the scheduled doctor, the auto-hint, and the monthly brain-review) after asking the
+// user (brain.md). An upgrade never changes an existing configuration, so a vault upgraded from an
+// earlier release gets one session-start offer instead, listing the features that are off there.
+// State: .brain/runtime/state/feature-offer.json, `{ schemaVersion: 1, status, version, at, ... }`:
+// - `chosen-at-install`: written by the installer's Apply; the offer never appears.
+// - `pending`: written at the first Claude Code session start that runs a FEATURE_OFFER_VERSION or
+//   later adapter while the earlier health record (Claude Code, or the Kilo plugin) names an earlier
+//   version, the evidence of an upgrade (recordFeatureOfferEvidence). A vault without such evidence
+//   (a fresh one, or one whose state was lost) is never offered anything.
+// - `shown` (with the offered features) or `not-needed` (all five were already on): set when the
+//   pending offer is claimed; nothing is shown again.
+const FEATURE_OFFER_FILE = path.join(STATE_ROOT, 'feature-offer.json');
+const FEATURE_OFFER_LOCK = 'feature-offer';
+export const FEATURE_OFFER_VERSION = '1.1.0';
+const FEATURE_OFFER_CHARACTERS = 1_800;
+const FEATURE_SCHEDULED_DOCTOR_DAYS = 7;
+const VERSION_TEXT = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/u;
+const FEATURE_OFFER_ITEMS = Object.freeze({
+  backup: 'backup: a private GitHub copy pushed after the daily checkpoint (add a git.backup block with a private repository URL to .brain/config.json; if the repository is ever public, the whole brain is exposed)',
+  secrets: 'secrets vault: the agent keeps credentials in secrets/ and finds them without asking, which speeds work up (set "secrets": {"mode": "vault"}; they are plain text on disk and in the backup, and stay in Git history after deletion)',
+  scheduledDoctor: 'scheduled doctor: a daily read-only health check at near-zero cost (node .brain/managed/scripts/brain-doctor.mjs --mode register-schedule)',
+  autoHint: 'auto-hint: adds at most about 2,000 characters of matching notes to a prompt (set "search": {"autoContext": true})',
+  review: 'monthly brain-review: keeps threads, notes, rules, and profile clean and current, spends about 1.5M tokens a run on a large vault, edits on its own, and every run undoes with one command (set "review": {"enabled": true}, then run node .brain/runtime/claude/brain-claude.mjs review register-schedule)',
+});
+
+function compareVersionText(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index += 1) if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
+  return 0;
+}
+
+async function readStateRecord(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    return undefined;
+  }
+}
+
+// Records a pending offer when this start is the first one after an upgrade from a version before
+// FEATURE_OFFER_VERSION: `previousVersion` is the version of the Claude Code health record before this
+// session start rewrote it; the Kilo plugin's health record counts too. Returns true when recorded.
+export async function recordFeatureOfferEvidence(ctx, { previousVersion, currentVersion } = {}) {
+  if (typeof currentVersion !== 'string' || !VERSION_TEXT.test(currentVersion) || compareVersionText(currentVersion, FEATURE_OFFER_VERSION) < 0) return false;
+  const candidates = [previousVersion];
+  const plugin = await readStateRecord(path.join(ctx.root, STATE_ROOT, 'plugin-health.json'));
+  if (plugin && typeof plugin === 'object') candidates.push(plugin.version);
+  const earlier = candidates.filter((value) => typeof value === 'string' && VERSION_TEXT.test(value) && compareVersionText(value, FEATURE_OFFER_VERSION) < 0)
+    .sort(compareVersionText);
+  if (!earlier.length) return false;
+  const file = path.join(ctx.root, FEATURE_OFFER_FILE);
+  return ctx.runtime.withFileLock(ctx.root, FEATURE_OFFER_LOCK, async () => {
+    if ((await readStateRecord(file)) !== null) return false;
+    const now = typeof ctx.clock === 'function' ? ctx.clock() : new Date();
+    await ctx.runtime.atomicWriteJson(file, { schemaVersion: 1, status: 'pending', version: currentVersion, from: earlier[0], at: now.toISOString() });
+    return true;
+  }, { timeoutMs: 2_000 });
+}
+
+// The features of FEATURE_OFFER_ITEMS that are off in this vault, in a fixed order.
+export async function featuresOff(ctx) {
+  const config = ctx.config ?? {};
+  const backup = config.git?.backup;
+  const off = [];
+  if (!(backup && backup.enabled === true)) off.push('backup');
+  if (config.secrets?.mode !== 'vault') off.push('secrets');
+  const scheduled = await readStateRecord(path.join(ctx.root, STATE_ROOT, 'doctor-scheduled.json'));
+  const lastRun = Date.parse(scheduled?.lastRun?.at ?? '');
+  const now = (typeof ctx.clock === 'function' ? ctx.clock() : new Date()).getTime();
+  if (!(Number.isFinite(lastRun) && now - lastRun <= FEATURE_SCHEDULED_DOCTOR_DAYS * DAY_MS)) off.push('scheduledDoctor');
+  if (config.search?.autoContext !== true) off.push('autoHint');
+  if (config.review?.enabled !== true) off.push('review');
+  return off;
+}
+
+async function featureOfferLine(ctx, claim) {
+  const file = path.join(ctx.root, FEATURE_OFFER_FILE);
+  const record = await readStateRecord(file);
+  if (!record || record.schemaVersion !== 1 || record.status !== 'pending') return '';
+  const off = await featuresOff(ctx);
+  const now = (typeof ctx.clock === 'function' ? ctx.clock() : new Date()).toISOString();
+  if (!off.length) {
+    if (claim) await ctx.runtime.atomicWriteJson(file, { ...record, status: 'not-needed', claimedAt: now });
+    return '';
+  }
+  if (claim) await ctx.runtime.atomicWriteJson(file, { ...record, status: 'shown', shownAt: now, features: off });
+  const text = `Feature offer (shown once): since 1.1.0 FirstBrain turns these features on for new installs after asking, but an upgrade never changes an existing configuration, so they are off in this vault: ${off.map((key) => FEATURE_OFFER_ITEMS[key]).join('; ')}. Offer them to the user once, briefly, with the risk and benefit of each (default yes), and enable only the ones the user accepts.`;
+  return clipped(text, FEATURE_OFFER_CHARACTERS);
+}
+
 // The `## Brain notices` context section and the user-facing message for one session start. With
 // `claim: false` nothing is consumed or marked (measurement and tests).
 export async function sessionStartNotices(ctx, options = {}) {
@@ -1718,6 +1812,17 @@ export async function sessionStartNotices(ctx, options = {}) {
     }
   } catch {
     /* advisory; a busy notice is shown at a later session start */
+  }
+  try {
+    const offer = claim
+      ? await ctx.runtime.withFileLock(ctx.root, FEATURE_OFFER_LOCK, () => featureOfferLine(ctx, true), { timeoutMs: 2_000 })
+      : await featureOfferLine(ctx, false);
+    if (offer) {
+      lines.push(offer);
+      messages.push('FirstBrain: some features that new installs turn on are off in this vault; the agent will offer them once.');
+    }
+  } catch {
+    /* advisory; a busy offer is shown at a later session start */
   }
   try {
     const rules = claim

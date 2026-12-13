@@ -351,6 +351,9 @@ export function liveLikeConfig(vault, backupUrl) {
   config.git.backup = { enabled: true, remote: 'backup', url: backupUrl, pushAfterCheckpoint: true };
   const ordered = {};
   for (const [key, value] of Object.entries(config)) {
+    // The live vault predates the install-time feature choices: the blocks a fresh installation
+    // appends after paths are left out, and the secrets block sits before paths as in that vault.
+    if (['secrets', 'search', 'review'].includes(key)) continue;
     if (key === 'paths') ordered.secrets = { mode: 'vault' };
     ordered[key] = value;
   }

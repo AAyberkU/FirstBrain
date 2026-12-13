@@ -38,6 +38,7 @@ export {
   parseStrictJsonText,
   pendingSourceCharacters,
   readCursor,
+  recordFeatureOfferEvidence,
   recordRuleCandidates,
   sessionStartNotices,
   summarizeSession,

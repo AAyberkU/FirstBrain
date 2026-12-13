@@ -352,12 +352,14 @@ test('schedule registration: a hidden per-user Windows task, launchd and cron in
   assert.match(mac.instructions.join('\n'), /<key>Hour<\/key><integer>9<\/integer><key>Minute<\/key><integer>5<\/integer>/u);
   const linux = scheduleDefinition({ root: '/home/x/Brain', platform: 'linux', nodePath: '/usr/bin/node' });
   assert.match(linux.instructions[1], /^0 9 \* \* \* cd '\/home\/x\/Brain' && '\/usr\/bin\/node' '\/home\/x\/Brain\/\.brain\/managed\/scripts\/brain-doctor\.mjs' --mode scheduled/u);
+  assert.equal(linux.cronLine, linux.instructions[1]);
+  assert.match(mac.plist, /<key>Label<\/key><string>dev\.firstbrain\.doctor\.[a-f0-9]{8}<\/string>/u);
 
   const target = vault();
   const dry = runDoctor(target, ['--mode', 'register-schedule', '--time', '06:15', '--dry-run'], env);
   assert.equal(dry.exitCode, 0, dry.output);
-  if (process.platform === 'win32') assert.match(dry.stdout, /SCHEDULE: DRY RUN task=\\FirstBrain\\FirstBrain doctor [a-f0-9]{8} daily=06:15\n$/u);
-  else assert.match(dry.stdout, /SCHEDULE: NOT INSTALLED/u);
+  // A dry run prints what would be registered on every platform (Task Scheduler, launchd, crontab).
+  assert.match(dry.stdout, /\nSCHEDULE: DRY RUN task=(?:\\FirstBrain\\FirstBrain doctor |dev\.firstbrain\.doctor\.|firstbrain-doctor-)[a-f0-9]{8} daily=06:15\n$/u);
   const badTime = runDoctor(target, ['--mode', 'register-schedule', '--time', '25:00'], env);
   assert.equal(badTime.exitCode, 1);
   assert.equal(badTime.stderr, "Invalid --time value '25:00'; expected HH:MM (24-hour).\n");

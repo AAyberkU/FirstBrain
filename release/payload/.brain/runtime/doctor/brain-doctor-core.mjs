@@ -52,6 +52,7 @@ import {
   BRAIN_WORKSPACE_IGNORE_BEGIN,
   BRAIN_WORKSPACE_IGNORE_END,
   getBrainBackupPolicy,
+  getBrainBackupVisibility,
   getBrainGeneratedPeopleReport,
   formatBrainBytes,
   getBrainHarnessState,
@@ -124,6 +125,7 @@ export const DOCTOR_CHECK_NAMES = Object.freeze([
   'Workspace repository boundary',
   'Git remote policy',
   'Backup push status',
+  'Backup repository visibility',
   'Baseline contains version marker',
   'Working tree status',
   'Runtime-state transcript hygiene',
@@ -873,6 +875,16 @@ export async function invokeBrainDoctor({ targetRoot, mode = 'Verify', harness =
       }
     }
   } catch (error) { add('Backup push status', 'WARN', `Backup push status could not be evaluated: ${error.message}`); }
+
+  // Warning only: a public GitHub backup repository exposes the whole brain. `options.runGh(args)`
+  // replaces the GitHub CLI in tests.
+  try {
+    let visibilityPolicy = null;
+    try { visibilityPolicy = getBrainBackupPolicy(config); }
+    catch { throw new Error('git.backup is invalid (see Accepted configuration).'); }
+    const visibility = getBrainBackupVisibility(visibilityPolicy, options.runGh ? { runGh: options.runGh } : {});
+    add('Backup repository visibility', visibility.status, visibility.detail);
+  } catch (error) { add('Backup repository visibility', 'INFO', `Backup repository visibility could not be evaluated: ${error.message}`); }
 
   // Maintenance rows: read-only and warning-only, so they never change the verdict.
   for (const item of maintenanceRows(root, config, harnessState, options)) add(item.check, item.status, item.detail);

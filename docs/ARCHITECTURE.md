@@ -79,6 +79,25 @@ templates, `.gitignore`, and the configurable `.brain/config.json` may evolve wi
 misclassified as package corruption; doctor validates their required structure and fixed policy
 invariants separately.
 
+A fresh installation asks about five features (`brain.md`) and turns each on unless declined:
+the private backup remote, the secrets vault, the scheduled doctor, the auto-hint, and the monthly
+brain-review. Plan reports what each choice will do (for the backup it asks the GitHub CLI, read-only,
+whether it is logged in and whether the repository exists). Apply first creates the private GitHub
+repository when needed (`scripts/lib/install-features.mjs`; the CLI runs without a shell, and
+`FIRSTBRAIN_TEST_GH_EXE` replaces it in tests), then writes the `secrets`, `search`, and `review`
+blocks explicitly and `git.backup` when a repository is used, records the choices in the external
+journal, and creates `.brain/runtime/state/feature-offer.json` (`chosen-at-install`). Installer Verify
+recomputes the configuration bytes from the choices the installed configuration records. After the
+final version-marker write, Finalize registers the chosen schedules by running the vault's own
+`brain-doctor.mjs --mode register-schedule` and `brain-claude.mjs review register-schedule`. Both use
+the shared scheduler (`applySchedule` in `.brain/runtime/doctor/compat.mjs`): a per-user Task Scheduler task on
+Windows, a launchd agent in `~/Library/LaunchAgents` loaded with `launchctl bootstrap gui/<uid>` on
+macOS, and a crontab line marked `# <task name>` (replaced, or removed alone) elsewhere, each through an
+injectable command runner (`FIRSTBRAIN_TEST_SCHEDULER_LOG` records instead of registering in tests). A
+skipped backup or a failed registration is a warning, never an installation failure. Upgrades never
+change these settings; a vault upgraded from a release before 1.1.0 gets a one-time offer instead (see
+"Claude Code automatic flow").
+
 The updater uses a narrow migration transaction. Its direct edge for 1.0.0 is 0.4.2 to 1.0.0, which
 also moves the vault from the pre-1.0 identity to the `firstbrain` identity. It replaces the 36 kept
 0.4.2 managed paths, creates the 13 new ones (including `.brain/runtime/lib/identity.mjs` and
@@ -419,7 +438,15 @@ detached background workers started by the hooks.
   `systemMessage`) or pending rule candidates; its length is subtracted from the 9,000-character
   continuity budget, so the injected total does not grow. The doctor notice is a one-shot file the
   session start claims under the `doctor-notice` lock by renaming it (only one concurrent session can win), then records what it
-  showed in `doctor-notice-shown.json`. Rule candidates are pending while `memory/rules.md` has
+  showed in `doctor-notice-shown.json`. The one-time feature offer appears there too: the first
+  session start whose adapter is 1.1.0 or later while the earlier Claude Code (or Kilo) health record
+  names an earlier version records `feature-offer.json` as `pending` before rewriting the health
+  record; the notice step claims it under the `feature-offer` lock and, when any of the five
+  install-time features is off (no enabled `git.backup`, `secrets.mode` not `vault`, no scheduled
+  doctor run in the last 7 days, `search.autoContext` not true, `review.enabled` not true), adds one
+  line (at most 1,800 characters) listing them with how to enable each and asking the agent to offer
+  them once; it then records `shown` (or `not-needed`). A fresh installation's `chosen-at-install`
+  record, or a vault without an earlier health record, never shows it. Rule candidates are pending while `memory/rules.md` has
   exactly the content (SHA-256) it had when they were recorded, for at most 14 days, and only until
   shown once; the line (at most about 700 characters) quotes them from their daily entries and tells
   the agent to check `memory/rules.md` and ask the user before saving any. The Kilo plugin does not
@@ -471,7 +498,8 @@ validated by the same strict validators as Kilo output. Event IDs are
 `claude:<sessionKey>:<chunk digest>`, where `sessionKey` is the SHA-256 of
 `claude-session:<session id>`; Kilo event IDs use the `kilo:` prefix.
 
-The checkpoint core refuses remotes (except the optional `git.backup` remote, which it adds when
+The checkpoint core refuses remotes (except the `git.backup` remote, configured by default in a new
+installation, which it adds when
 missing and pushes to after the checkpoint without ever forcing; a push failure is recorded in
 `.brain/runtime/state/backup-state.json` and never fails the checkpoint) and records state only after
 a successful automatic commit,
@@ -618,7 +646,8 @@ Six doctor rows are read-only and warning-only, so they never change the verdict
   than three days old, and a pass when no schedule was ever set up.
 
 `brain-doctor.mjs --mode scheduled` is the non-interactive runner for the OS scheduler (`--mode
-register-schedule` creates the per-user Windows task or prints the launchd or cron equivalent). It runs
+register-schedule` creates the per-user Windows task, the launchd agent, or the marked crontab line
+through `applySchedule` in `.brain/runtime/doctor/compat.mjs`; a new installation runs it at Finalize). It runs
 Verify, writes `doctor-scheduled.json` (no detail text), and maintains the one-shot
 `doctor-notice.json`: a problem notice when FAIL or WARN rows other than `Working tree status` exist and
 the same set was not shown in the last 7 days, a recovery notice after a shown problem notice once the
@@ -770,8 +799,9 @@ the scripts collect inputs, check shapes, bind changes to bytes, back up, apply,
   is at or above `review.fiveHourLimit` (70), the weekly usage plus the estimated cost reaches
   `review.weeklyLimit` (92), or there is no reading. `review check` (no model call) runs hourly from
   `review register-schedule` (a per-user Windows task through `conhost.exe --headless` that never wakes
-  the computer and ignores a new instance while one runs; launchd and cron are printed for macOS and
-  Linux). With `review.enabled`, it starts a run when one is due (`review.intervalDays` after the last
+  the computer and ignores a new instance while one runs; an hourly launchd agent on macOS and a marked
+  crontab line on Linux, through the same scheduler module as the doctor; a new installation registers
+  it at Finalize). With `review.enabled`, it starts a run when one is due (`review.intervalDays` after the last
   applied run, less the window) or interrupted, the time is inside `review.windowHours` before the
   weekly reset, and the gate shows room; a known future reset spares the gate call until the window
   opens. A weekly shortfall, or a 5-hour shortfall in the last hour of the window, postpones the run

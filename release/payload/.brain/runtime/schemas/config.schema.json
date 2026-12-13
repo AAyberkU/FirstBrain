@@ -92,7 +92,7 @@
         "automaticCheckpoint": { "const": true },
         "maxAutomaticCheckpointsPerLocalDay": { "const": 1 },
         "backup": {
-          "description": "Optional private backup remote. Absent or disabled: the Brain root has no remote. Enabled: the only allowed remote is `remote` with exactly `url` (added by the checkpoint when missing), and every checkpoint pushes the current branch to it (never forced) when pushAfterCheckpoint is true.",
+          "description": "Optional private backup remote (a fresh installation configures one unless declined). Absent or disabled: the Brain root has no remote. Enabled: the only allowed remote is `remote` with exactly `url` (added by the checkpoint when missing), and every checkpoint pushes the current branch to it (never forced) when pushAfterCheckpoint is true.",
           "type": "object",
           "additionalProperties": false,
           "required": ["enabled", "remote", "url", "pushAfterCheckpoint"],
@@ -132,7 +132,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "autoContext": { "description": "Claude Code adds up to two matching vault passages to each prompt (default false).", "type": "boolean" }
+        "autoContext": { "description": "Claude Code adds up to two matching vault passages to each prompt (default false when absent; a fresh installation writes true unless declined).", "type": "boolean" }
       }
     },
     "review": {
@@ -140,7 +140,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "description": "The scheduled check starts reviews (default false; a manual review run always works).", "type": "boolean" },
+        "enabled": { "description": "The scheduled check starts reviews (default false when absent; a fresh installation writes true unless declined; a manual review run always works).", "type": "boolean" },
         "intervalDays": { "description": "Days between scheduled reviews (default 28).", "type": "integer", "minimum": 7, "maximum": 365 },
         "windowHours": { "description": "The run window opens this many hours before the weekly usage reset (default 24).", "type": "integer", "minimum": 1, "maximum": 168 },
         "firstRunDays": { "description": "Days of daily summaries the first review reads (default 30).", "type": "integer", "minimum": 1, "maximum": 365 },
@@ -161,7 +161,7 @@
       }
     },
     "secrets": {
-      "description": "Optional. block (default when absent) rejects credential material in persisted text; vault keeps credentials in secrets/ and redacts them from generated memory.",
+      "description": "Optional. block (default when absent) rejects credential material in persisted text; vault (written by a fresh installation unless declined) keeps credentials in secrets/ and redacts them from generated memory.",
       "type": "object",
       "additionalProperties": false,
       "required": ["mode"],

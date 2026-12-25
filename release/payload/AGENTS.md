@@ -34,14 +34,14 @@ harness's delegation tool.
 
 ## Memory
 
-- Write explicit durable facts directly: user facts to `memory/profile.md`, corrections and stable
-  working preferences to `memory/rules.md`, person facts to `people/<Name>.md` outside its generated
-  block, and repository facts to the project note. Replace or remove a superseded rule.
-- Write each new rule where it belongs. `memory/rules.md` is loaded into every session, so it keeps
-  only rules that always apply; a rule for one topic or project goes to that topic or project note,
-  with a one-line pointer in `memory/rules.md`. Doctor warns when `memory/rules.md` grows too large.
+- Write explicit durable facts directly: user facts to `memory/profile.md`, repository facts to the
+  project note, and person facts to `people/<Name>.md` outside its generated block.
+- Save a rule the user states as lasting ("from now on", "always") directly, with when it applies,
+  and replace the rule it supersedes. Apply a one-time correction to the current task only; when the
+  user repeats it, propose a rule. Every session loads `memory/rules.md`, so keep only rules that
+  always apply there; other rules go to their topic or project note with a one-line pointer.
 - When session context lists possible unsaved corrections, check whether each is already saved and
-  ask the user before saving it; never save a rule unasked.
+  ask the user before saving it.
 - Never store raw transcripts, message arrays, or hidden reasoning. Never store credentials, tokens,
   passwords, private keys, or API keys unless `.brain/config.json` sets `secrets.mode` to `vault`;
   then keep each one the user mentions in `secrets/<service>.md` (frontmatter `sensitivity: secret`,
@@ -64,8 +64,8 @@ harness's delegation tool.
 - Everything else, including the rest of `people/` and any folder the user adds, is user-owned: never
   delete or overwrite it unasked; this includes `CLAUDE.local.md` and `.claude/settings.local.json`.
 - Before changing `workspace/<project>/`, read its `projects/` note, its `AGENTS.md`, and its
-  fitting `SKILL.md` files (vault sessions skip them). Run shell, Git, build, test, and package
-  commands in it, never from the vault root; Brain automation never writes project content there.
+  fitting `SKILL.md` files (they may not load by themselves). Run shell, Git, build, test, and
+  package commands in it, never from the vault root; Brain automation never writes projects there.
 - A `workspace/` child with its own `.git` owns its history and remotes and stays ignored by Brain
   root Git (a child without `.git` is root content); commit or push there when the user asks or a
   `memory/rules.md` standing permission covers it; every force push needs explicit user approval.
